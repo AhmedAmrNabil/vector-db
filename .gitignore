@@ -12,3 +12,4 @@ build/
 *.gz
 *.dat
 *.txt
+*.npy
