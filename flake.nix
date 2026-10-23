@@ -24,6 +24,7 @@
             config.allowUnfree = true;
           };
           devShells.default = pkgs.mkShell {
+            name = "vec-db";
             nativeBuildInputs = with pkgs; [
               uv
             ];
