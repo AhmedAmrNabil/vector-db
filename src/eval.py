@@ -99,6 +99,7 @@ def main():
     ap.add_argument("--sets", default="real,far,near")
     ap.add_argument("--tag", default=None)
     ap.add_argument("--data-dir", default=None, help="default: directory of --db, else ./data")
+    ap.add_argument("--index", default=None, help="index_file_path to pass to VecDB (default: let VecDB choose)")
     ap.add_argument("--build", action="store_true", help="build the index first (new_db=True)")
     ap.add_argument("--nq", type=int, default=500, help="queries per set")
     ap.add_argument("--mem-queries", type=int, default=50, help="queries traced for peak memory")
@@ -115,13 +116,13 @@ def main():
     if args.build:
         rss0 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         t = time.time()
-        db = VecDB(database_file_path=args.db, new_db=True)
+        db = VecDB(database_file_path=args.db, index_file_path=args.index, new_db=True)
         out["build_s"] = time.time() - t
         out["build_peak_rss_mb"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
         out["build_rss_growth_mb"] = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - rss0) / 1024
         print(f"build: {out['build_s']:.1f}s, peak RSS {out['build_peak_rss_mb']:.0f} MB")
     else:
-        db = VecDB(database_file_path=args.db, new_db=False)
+        db = VecDB(database_file_path=args.db, index_file_path=args.index, new_db=False)
     out["index_bytes"] = path_size(getattr(db, "index_path", None))
     print(f"index on disk: {out['index_bytes'] / 1e6:.1f} MB  ({getattr(db, 'index_path', None)})")
 
