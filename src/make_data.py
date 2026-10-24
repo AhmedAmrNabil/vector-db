@@ -69,7 +69,7 @@ def make_queries(db, n_db, seed=1, n=500):
     return near, far
 
 
-def ground_truth(db_path, queries, top_k=10, chunk=200_000):
+def ground_truth(db_path, queries, top_k=10, chunk=100_000):
     """Exact top-k by dot product in float64; ties -> lower id."""
     n_db = os.path.getsize(db_path) // ROW_BYTES
     db = np.memmap(db_path, dtype=np.float32, mode="r", shape=(n_db, DIM))
