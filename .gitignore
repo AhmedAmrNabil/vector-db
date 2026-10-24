@@ -12,3 +12,10 @@ build/
 *.gz
 *.dat
 *.txt
+# generated data, ground truth, index files (never commit large binaries)
+data/
+*.bin
+*.npy
+*.npz
+*.idx/
+demo_db.dat
