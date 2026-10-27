@@ -5,7 +5,9 @@ description = "Vector database project"
 requires-python = ">=3.11"
 readme = "README.md"
 dependencies = [
+    "faiss-cpu>=1.15.1",
     "numpy>=2.4.6",
+    "pandas>=3.1.0",
     "requests>=2.34.2",
     "sentence-transformers>=6.1.0",
     "torch>=2.14.1",

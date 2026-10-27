@@ -38,6 +38,8 @@ from typing import Annotated, List, Tuple
 
 import numpy as np
 
+from disk_ivfflat import cold_search
+
 DIMENSION = 64                                   # embedding size
 FLOAT32_ELEMENT_SIZE = np.dtype(np.float32).itemsize     # 4 bytes
 ROW_BYTES = DIMENSION * FLOAT32_ELEMENT_SIZE             # 256 bytes per stored vector
@@ -132,72 +134,7 @@ class VecDB:
     # ------------------------------------------------------------------
     def retrieve_one(self, query: Annotated[np.ndarray, (DIMENSION,)],
                      skip: int, top_k: int = 10) -> Tuple[List[int], int, int]:
-        """
-        Brute-force top-k cosine-similarity search for ONE query.
-        NO CACHE: nothing is stored on `self` or globally; the file is read
-        from disk on every call.
-
-        Parameters
-        ----------
-        query : one vector, shape (DIMENSION,) or (1, DIMENSION)
-        skip  : the TUNABLE parameter of this reference solution (2nd parameter)
-                    skip = 0 -> read every row of the database
-                    skip = 1 -> read one row, skip one     (every 2nd row)
-                    skip = s -> read one row, skip s rows  (every (s+1)-th row)
-                Larger skip = fewer candidates = cheaper but lower recall.
-                In your own index this can be anything (e.g. clusters to probe).
-        top_k : number of neighbours to return (3rd parameter, default 10)
-
-        Returns
-        -------
-        result     : list of the top_k row ids, best first
-                     (row number is the vector ID; ties -> lowest ID)
-        bytes_read : bytes read from the database/index files for this query
-        dist_bytes : distance_computations * bytes_per_vector_compared
-                     for this query
-        """
-        query = np.asarray(query, dtype=np.float32)
-        if query.size != DIMENSION:
-            raise ValueError(f"retrieve_one takes ONE query of {DIMENSION} values; "
-                             f"got shape {query.shape}")
-
-        # Scores are computed in float64 for precision consistency.
-        q = query.reshape(-1).astype(np.float64)
-
-        step = skip + 1
-        num_records = self._get_num_records()
-
-        best_scores = np.full(top_k, -np.inf, dtype=np.float64)
-        best_ids = np.full(top_k, -1, dtype=np.int64)
-        bytes_read = 0
-        distance_computations = 0
-
-        for chunk_start in range(0, num_records, CHUNK_ROWS * step):
-            n_rows = min(CHUNK_ROWS * step, num_records - chunk_start)
-            rows, nb = self._read_rows(chunk_start, n_rows, step)
-            bytes_read += nb
-
-            ids = chunk_start + np.arange(0, n_rows, step, dtype=np.int64)
-            rows64 = rows.astype(np.float64)
-
-            # dot product
-            scores = (rows64 @ q)
-            distance_computations += rows.shape[0]
-
-            # merge this chunk with the running top-k; lowest ID wins ties
-            all_scores = np.concatenate([best_scores, scores])
-            all_ids = np.concatenate([best_ids, ids])
-            order = np.lexsort((all_ids, -all_scores))[:top_k]
-            best_scores = all_scores[order]
-            best_ids = all_ids[order]
-
-        # Brute force compares full float32 vectors (256 bytes each).
-        bytes_per_vector_compared = ROW_BYTES
-        dist_bytes = distance_computations * bytes_per_vector_compared
-
-        # drop the -1 placeholders (only present if fewer than top_k rows were read)
-        result = [int(i) for i in best_ids if i >= 0]
-        return result, int(bytes_read), int(dist_bytes)
+        return cold_search(query,8192,256)
 
     def retrieve(self, queries: Annotated[np.ndarray, (int, DIMENSION)],
                  skip: int, top_k: int = 10) -> Tuple[List[List[int]], int, int]:
