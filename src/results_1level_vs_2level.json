@@ -1,0 +1,235 @@
+{
+  "1level": [
+    {
+      "name": "1-Level Flat IVF",
+      "params": {
+        "W": 1
+      },
+      "recall": 0.5958000000000001,
+      "bytes_read": 1446800.88,
+      "dist_bytes": 1408406.528,
+      "cost": 1996959.68,
+      "latency_ms": 1.3449645042419434
+    },
+    {
+      "name": "1-Level Flat IVF",
+      "params": {
+        "W": 2
+      },
+      "recall": 0.718,
+      "bytes_read": 2314187.92,
+      "dist_bytes": 2262449.152,
+      "cost": 3197957.12,
+      "latency_ms": 4.979221343994141
+    },
+    {
+      "name": "1-Level Flat IVF",
+      "params": {
+        "W": 4
+      },
+      "recall": 0.818,
+      "bytes_read": 3958564.68,
+      "dist_bytes": 3881527.808,
+      "cost": 5474786.48,
+      "latency_ms": 6.621171951293945
+    },
+    {
+      "name": "1-Level Flat IVF",
+      "params": {
+        "W": 8
+      },
+      "recall": 0.8742000000000001,
+      "bytes_read": 7135458.4,
+      "dist_bytes": 7009546.24,
+      "cost": 9873562.4,
+      "latency_ms": 11.965619564056396
+    },
+    {
+      "name": "1-Level Flat IVF",
+      "params": {
+        "W": 16
+      },
+      "recall": 0.9124000000000001,
+      "bytes_read": 13426362.76,
+      "dist_bytes": 13203667.456,
+      "cost": 18584045.36,
+      "latency_ms": 20.8558030128479
+    },
+    {
+      "name": "1-Level Flat IVF",
+      "params": {
+        "W": 24
+      },
+      "recall": 0.931,
+      "bytes_read": 19708381.36,
+      "dist_bytes": 19389039.616,
+      "cost": 27282224.96,
+      "latency_ms": 30.10804319381714
+    },
+    {
+      "name": "1-Level Flat IVF",
+      "params": {
+        "W": 32
+      },
+      "recall": 0.9432,
+      "bytes_read": 25899549.2,
+      "dist_bytes": 25484958.72,
+      "cost": 35854611.2,
+      "latency_ms": 42.19767761230469
+    },
+    {
+      "name": "1-Level Flat IVF",
+      "params": {
+        "W": 48
+      },
+      "recall": 0.9582,
+      "bytes_read": 38418752.52,
+      "dist_bytes": 37811558.912,
+      "cost": 53188892.72,
+      "latency_ms": 66.06186771392822
+    },
+    {
+      "name": "1-Level Flat IVF",
+      "params": {
+        "W": 64
+      },
+      "recall": 0.9672000000000001,
+      "bytes_read": 50778856.64,
+      "dist_bytes": 49981507.584,
+      "cost": 70302883.04,
+      "latency_ms": 74.42089700698853
+    },
+    {
+      "name": "1-Level Flat IVF",
+      "params": {
+        "W": 96
+      },
+      "recall": 0.9798000000000001,
+      "bytes_read": 75208317.8,
+      "dist_bytes": 74035130.88,
+      "cost": 104128290.8,
+      "latency_ms": 110.40210771560669
+    },
+    {
+      "name": "1-Level Flat IVF",
+      "params": {
+        "W": 128
+      },
+      "recall": 0.9875999999999999,
+      "bytes_read": 99405879.76,
+      "dist_bytes": 97860422.656,
+      "cost": 137632607.36,
+      "latency_ms": 155.97955560684204
+    }
+  ],
+  "2level": [
+    {
+      "name": "2-Level Hierarchical IVF",
+      "params": {
+        "W_roots": 2,
+        "W_leaves": 4
+      },
+      "recall": 0.6208,
+      "bytes_read": 3574135.4,
+      "dist_bytes": 3495447.04,
+      "cost": 4939544.4,
+      "latency_ms": 12.646925926208496
+    },
+    {
+      "name": "2-Level Hierarchical IVF",
+      "params": {
+        "W_roots": 4,
+        "W_leaves": 8
+      },
+      "recall": 0.7406,
+      "bytes_read": 6908064.8,
+      "dist_bytes": 6778337.28,
+      "cost": 9555852.8,
+      "latency_ms": 14.516485214233398
+    },
+    {
+      "name": "2-Level Hierarchical IVF",
+      "params": {
+        "W_roots": 6,
+        "W_leaves": 16
+      },
+      "recall": 0.8238,
+      "bytes_read": 13421421.36,
+      "dist_bytes": 13191740.416,
+      "cost": 18574444.96,
+      "latency_ms": 23.94716167449951
+    },
+    {
+      "name": "2-Level Hierarchical IVF",
+      "params": {
+        "W_roots": 8,
+        "W_leaves": 24
+      },
+      "recall": 0.8586,
+      "bytes_read": 19931750.48,
+      "dist_bytes": 19602162.688,
+      "cost": 27588845.28,
+      "latency_ms": 36.034470558166504
+    },
+    {
+      "name": "2-Level Hierarchical IVF",
+      "params": {
+        "W_roots": 12,
+        "W_leaves": 32
+      },
+      "recall": 0.8898,
+      "bytes_read": 26384972.52,
+      "dist_bytes": 25956608.512,
+      "cost": 36524272.72,
+      "latency_ms": 64.03770446777344
+    },
+    {
+      "name": "2-Level Hierarchical IVF",
+      "params": {
+        "W_roots": 16,
+        "W_leaves": 48
+      },
+      "recall": 0.92,
+      "bytes_read": 39259204.48,
+      "dist_bytes": 38633279.488,
+      "cost": 54350329.28,
+      "latency_ms": 88.07709980010986
+    },
+    {
+      "name": "2-Level Hierarchical IVF",
+      "params": {
+        "W_roots": 24,
+        "W_leaves": 64
+      },
+      "recall": 0.9388,
+      "bytes_read": 52084437.04,
+      "dist_bytes": 51262209.024,
+      "cost": 72108737.44,
+      "latency_ms": 102.90092468261719
+    },
+    {
+      "name": "2-Level Hierarchical IVF",
+      "params": {
+        "W_roots": 32,
+        "W_leaves": 96
+      },
+      "recall": 0.9622,
+      "bytes_read": 77288846.8,
+      "dist_bytes": 76079866.88,
+      "cost": 107007544.8,
+      "latency_ms": 158.82267141342163
+    },
+    {
+      "name": "2-Level Hierarchical IVF",
+      "params": {
+        "W_roots": 48,
+        "W_leaves": 128
+      },
+      "recall": 0.9726000000000001,
+      "bytes_read": 102470910.48,
+      "dist_bytes": 100876530.688,
+      "cost": 141875805.28,
+      "latency_ms": 195.45946884155273
+    }
+  ]
+}

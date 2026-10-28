@@ -161,7 +161,9 @@ def _is_acceptable_line(line: str) -> bool:
 def build_sorted_training_sentences(compressed_file: str = COMPRESSED_FILE,
                                      output_txt_file: str = SORTED_TRAIN_SENTENCES_FILE,
                                      max_sentences: int = TRAIN_SIZE,
-                                     oversample_extra: int = 3*10**6) -> None:
+                                     oversample_extra: int = None) -> None:
+    if oversample_extra is None:
+        oversample_extra = max(int(max_sentences * 0.15), 1000)
     """
     Collects max_sentences + oversample_extra unique, well-formed sentences
     (in file order), then sorts and writes ALL of them to output_txt_file.
@@ -522,7 +524,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--generate-train", action="store_true",
-                        help="Build the 20M-sentence training set + embeddings.")
+                        help="Build the training set + embeddings.")
+    parser.add_argument("--train-size", type=int, default=TRAIN_SIZE,
+                        help=f"Number of training sentences to generate (default {TRAIN_SIZE:,}).")
     parser.add_argument("--generate-test", action="store_true",
                         help="Build a held-out test set (requires the training set "
                              "to already exist on disk, or --generate-train also set).")
@@ -556,9 +560,9 @@ def main():
         download_source(args.compressed_file, args.source_url)
 
     if args.generate_train:
-        build_sorted_training_sentences(args.compressed_file, args.train_sentences_file, TRAIN_SIZE)
+        build_sorted_training_sentences(args.compressed_file, args.train_sentences_file, args.train_size)
         build_training_embeddings(
-            args.train_sentences_file, args.train_embeddings_file, TRAIN_SIZE,
+            args.train_sentences_file, args.train_embeddings_file, args.train_size,
             model_batch_size=args.model_batch_size, device=args.device,
         )
 
