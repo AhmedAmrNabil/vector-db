@@ -1,6 +1,6 @@
 """
-eval.py -- runs a VecDB over a list of knob values and reports, per knob and per
-query set: recall@10, mean cost per query, mean bytes_read, mean dist_bytes,
+eval.py -- runs a VecDB over a list of knob values and reports, per knob, on the
+test queries: recall@10, mean cost per query, mean bytes_read, mean dist_bytes,
 mean / max time per query and peak retrieve memory (tracemalloc).
 
 Score (as in the spec, section 6.4): for each recall target T, take the cheapest
@@ -10,9 +10,9 @@ the form written in the overnight notes; both rank designs identically.
 
 Usage
   python src/eval.py --db data/db_1M.dat --knobs 1,2,4,8,16,32,64 --build
-  python src/eval.py --db data/db_1M.dat --knobs ... --sets real,far,near --json results/x.json
+  python src/eval.py --db data/db_1M.dat --knobs ... --json results/x.json
 
-Data files (queries_<set>_<tag>.npy, gt_<set>_<tag>.npy) are produced by
+Data files (queries_<tag>.npy, gt_<tag>.npy) are produced by
 make_data.py; <tag> is taken from the db file name (db_1M.dat -> 1M,
 OpenSubtitles_en_20M_emb_64.dat -> 20M) unless --tag is given.
 """
@@ -96,12 +96,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", required=True)
     ap.add_argument("--knobs", required=True, help="comma separated knob values")
-    ap.add_argument("--sets", default="real,far,near")
     ap.add_argument("--tag", default=None)
     ap.add_argument("--data-dir", default=None, help="default: directory of --db, else ./data")
     ap.add_argument("--index", default=None, help="index_file_path to pass to VecDB (default: let VecDB choose)")
     ap.add_argument("--build", action="store_true", help="build the index first (new_db=True)")
-    ap.add_argument("--nq", type=int, default=500, help="queries per set")
+    ap.add_argument("--nq", type=int, default=500, help="number of test queries to run")
     ap.add_argument("--mem-queries", type=int, default=50, help="queries traced for peak memory")
     ap.add_argument("--json", default=None, help="write all results here")
     ap.add_argument("--label", default="")
@@ -110,7 +109,6 @@ def main():
     tag = args.tag or infer_tag(args.db)
     data_dir = args.data_dir or (os.path.dirname(args.db) if os.path.basename(args.db).startswith("db_") else "data")
     knobs = [int(k) for k in args.knobs.split(",")]
-    sets = args.sets.split(",")
 
     out = {"db": args.db, "tag": tag, "label": args.label, "knobs": knobs}
     if args.build:
@@ -126,24 +124,23 @@ def main():
     out["index_bytes"] = path_size(getattr(db, "index_path", None))
     print(f"index on disk: {out['index_bytes'] / 1e6:.1f} MB  ({getattr(db, 'index_path', None)})")
 
-    out["sets"] = {}
-    for s in sets:
-        q = np.load(os.path.join(data_dir, f"queries_{s}_{tag}.npy"))[:args.nq]
-        gt = np.load(os.path.join(data_dir, f"gt_{s}_{tag}.npy"))[:args.nq]
-        rows = []
-        print(f"\n== set={s}  tag={tag}  queries={len(q)} ==")
-        print(f"{'knob':>6} {'recall':>7} {'cost/q':>11} {'bytes_read':>11} {'dist_bytes':>11} "
-              f"{'ms/q':>7} {'max ms':>7} {'peakKB':>8}")
-        for k in knobs:
-            r = run_knob(db, q, gt, k, args.mem_queries)
-            rows.append(r)
-            print(f"{k:>6} {r['recall']:>7.4f} {r['cost']:>11.4g} {r['bytes_read']:>11.4g} "
-                  f"{r['dist_bytes']:>11.4g} {r['time_mean_ms']:>7.1f} {r['time_max_ms']:>7.1f} "
-                  f"{r['peak_mem_kb']:>8.0f}", flush=True)
-        sc, sl, per = score([(r["recall"], r["cost"]) for r in rows])
-        print(f"score (spec, mean 10*log10) = {sc:.3f}   sum log10 = {sl:.3f}")
-        print("  per target: " + "  ".join(f"{t}:{c:.3g}" for t, c in zip(TARGETS, per)))
-        out["sets"][s] = {"rows": rows, "score": sc, "score_sumlog10": sl, "per_target_cost": per}
+    q = np.load(os.path.join(data_dir, f"queries_{tag}.npy"))[:args.nq]
+    gt = np.load(os.path.join(data_dir, f"gt_{tag}.npy"))[:args.nq]
+    out["queries"] = len(q)
+    rows = []
+    print(f"\n== tag={tag}  queries={len(q)} ==")
+    print(f"{'knob':>6} {'recall':>7} {'cost/q':>11} {'bytes_read':>11} {'dist_bytes':>11} "
+          f"{'ms/q':>7} {'max ms':>7} {'peakKB':>8}")
+    for k in knobs:
+        r = run_knob(db, q, gt, k, args.mem_queries)
+        rows.append(r)
+        print(f"{k:>6} {r['recall']:>7.4f} {r['cost']:>11.4g} {r['bytes_read']:>11.4g} "
+              f"{r['dist_bytes']:>11.4g} {r['time_mean_ms']:>7.1f} {r['time_max_ms']:>7.1f} "
+              f"{r['peak_mem_kb']:>8.0f}", flush=True)
+    sc, sl, per = score([(r["recall"], r["cost"]) for r in rows])
+    print(f"score (spec, mean 10*log10) = {sc:.3f}   sum log10 = {sl:.3f}")
+    print("  per target: " + "  ".join(f"{t}:{c:.3g}" for t, c in zip(TARGETS, per)))
+    out.update({"rows": rows, "score": sc, "score_sumlog10": sl, "per_target_cost": per})
 
     if args.json:
         os.makedirs(os.path.dirname(args.json) or ".", exist_ok=True)

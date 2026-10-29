@@ -2,20 +2,15 @@
 make_data.py -- builds the evaluation data used by eval.py (run once).
 
 For a database file it produces, in --data-dir:
-  db_<tag>.dat               (only with --subset N) random N-row subset of the 20M file
-  db_<tag>_rowids.npy        row ids of the subset in the 20M file (sorted)
-  queries_<set>_<tag>.npy    (500, 64) float32 query sets
-  gt_<set>_<tag>.npy         (500, 10) int64 exact top-10 ids (dot product, float64,
-                             ties -> lower id), computed by brute force in chunks
+  db_<tag>.dat           (only with --subset N) random N-row subset of the 20M file
+  db_<tag>_rowids.npy    row ids of the subset in the 20M file (sorted)
+  queries_<tag>.npy      the test queries, normalized, float32 (500, 64)
+  gt_<tag>.npy           (500, 10) int64 exact top-10 ids (dot product, float64,
+                         ties -> lower id), computed by brute force in chunks
 
-Query sets
-  near : random DB rows + small Gaussian noise (sigma=0.02 per dim), renormalized
-  far  : random mixture of 2-3 DB rows (random positive weights) + larger noise
-         (sigma=0.05 per dim), renormalized. Meant to look like "a sentence that
-         is not in the DB".
-  real : the held-out test sentences produced by the official generator
-         (test_1234_500_emb_64.dat). Real queries, NOT rows of the DB. This is the
-         closest thing we have to the TA's query set.
+The queries are the held-out test sentences produced by the official
+generator (test_1234_500_emb_64.dat): real English sentences that are not rows
+of the database, embedded with the same model.
 
 Usage
   python src/make_data.py --subset 1000000            # 1M random subset, tag "1M"
@@ -31,7 +26,7 @@ import numpy as np
 DIM = 64
 ROW_BYTES = DIM * 4
 FULL_DB = "OpenSubtitles_en_20M_emb_64.dat"
-REAL_QUERIES = "test_1234_500_emb_64.dat"
+TEST_QUERIES = "test_1234_500_emb_64.dat"
 
 
 def normalize(x):
@@ -52,23 +47,6 @@ def make_subset(full_db, n, out_path, ids_path, seed=0, chunk=1_000_000):
     np.save(ids_path, ids)
 
 
-def make_queries(db, n_db, seed=1, n=500):
-    rng = np.random.default_rng(seed)
-    # near: one DB row + small noise
-    base = np.asarray(db[np.sort(rng.choice(n_db, n, replace=False))], dtype=np.float64)
-    near = normalize(base + rng.normal(0, 0.02, base.shape))
-    # far: mixture of 2-3 rows + larger noise
-    far = np.empty((n, DIM), dtype=np.float64)
-    for i in range(n):
-        k = rng.integers(2, 4)
-        rows = np.asarray(db[np.sort(rng.choice(n_db, k, replace=False))], dtype=np.float64)
-        w = rng.uniform(0.3, 1.0, k)
-        far[i] = w @ rows
-    far = far / np.linalg.norm(far, axis=1, keepdims=True)
-    far = normalize(far + rng.normal(0, 0.05, far.shape))
-    return near, far
-
-
 def ground_truth(db_path, queries, top_k=10, chunk=100_000):
     """Exact top-k by dot product in float64; ties -> lower id."""
     n_db = os.path.getsize(db_path) // ROW_BYTES
@@ -83,10 +61,8 @@ def ground_truth(db_path, queries, top_k=10, chunk=100_000):
         sc = q @ x.T
         k = min(top_k, sc.shape[1])
         part = np.argpartition(-sc, k - 1, axis=1)[:, :k]
-        ps = sc[rows_idx, part]
-        pi = part + s
-        all_s = np.concatenate([best_s, ps], axis=1)
-        all_i = np.concatenate([best_i, pi], axis=1)
+        all_s = np.concatenate([best_s, sc[rows_idx, part]], axis=1)
+        all_i = np.concatenate([best_i, part + s], axis=1)
         # sort by (-score, id) per row
         new_s = np.empty_like(best_s)
         new_i = np.empty_like(best_i)
@@ -104,7 +80,7 @@ def main():
     ap.add_argument("--subset", type=int, default=0, help="rows in random subset (0 = use full db)")
     ap.add_argument("--tag", default=None)
     ap.add_argument("--data-dir", default="data")
-    ap.add_argument("--real-queries", default=REAL_QUERIES)
+    ap.add_argument("--queries", default=TEST_QUERIES)
     args = ap.parse_args()
     os.makedirs(args.data_dir, exist_ok=True)
 
@@ -120,25 +96,16 @@ def main():
         tag = args.tag or "20M"
         db_path = args.full_db
 
-    n_db = os.path.getsize(db_path) // ROW_BYTES
-    db = np.memmap(db_path, dtype=np.float32, mode="r", shape=(n_db, DIM))
-    near, far = make_queries(db, n_db)
-    n_real = os.path.getsize(args.real_queries) // ROW_BYTES
-    real = np.fromfile(args.real_queries, dtype=np.float32).reshape(n_real, DIM)
-    sets = {"near": near, "far": far, "real": normalize(real)}
+    n_q = os.path.getsize(args.queries) // ROW_BYTES
+    queries = normalize(np.fromfile(args.queries, dtype=np.float32).reshape(n_q, DIM))
 
-    allq = np.concatenate([sets[k] for k in sets])
     t = time.time()
-    gt_i, gt_s = ground_truth(db_path, allq)
-    print(f"ground truth for {len(allq)} queries over {n_db:,} rows: {time.time() - t:.1f}s")
-    off = 0
-    for name, q in sets.items():
-        np.save(os.path.join(args.data_dir, f"queries_{name}_{tag}.npy"), q)
-        np.save(os.path.join(args.data_dir, f"gt_{name}_{tag}.npy"), gt_i[off:off + len(q)])
-        s = gt_s[off:off + len(q)]
-        print(f"  {name:5s}: top1 sim mean={s[:, 0].mean():.3f}  top10 sim mean={s[:, 9].mean():.3f}"
-              f"  gap(top1-top10)={np.mean(s[:, 0] - s[:, 9]):.3f}")
-        off += len(q)
+    gt_i, gt_s = ground_truth(db_path, queries)
+    n_db = os.path.getsize(db_path) // ROW_BYTES
+    print(f"ground truth for {n_q} queries over {n_db:,} rows: {time.time() - t:.1f}s")
+    np.save(os.path.join(args.data_dir, f"queries_{tag}.npy"), queries)
+    np.save(os.path.join(args.data_dir, f"gt_{tag}.npy"), gt_i)
+    print(f"top1 sim mean={gt_s[:, 0].mean():.3f}  top10 sim mean={gt_s[:, 9].mean():.3f}")
 
 
 if __name__ == "__main__":
