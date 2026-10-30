@@ -286,6 +286,8 @@ def make_router(kind, Cn):
         return ExactRouter(Cn)
     if kind == "int8":
         return Int8Router(Cn, 2)
+    if kind == "int8n":
+        return NestedRouter(Cn, 2)
     if kind.startswith("pq"):
         return PQRouter(Cn, 32, int(kind[2:]))
     raise ValueError(kind)
