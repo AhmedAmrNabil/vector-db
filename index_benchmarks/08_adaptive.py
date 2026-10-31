@@ -22,7 +22,8 @@ for name, fixed, adaptive in pairs:
     )
 
 
-# how many lists would each query open? (exact centre distances, capped at 320)
+# how spread out are the centres around each query? this picture uses exact distances to all
+# centres, which a real query can't afford, so it only shows the idea behind adaptive probing
 def counts():
     q = load_queries()
     C = centroids(16384).astype(np.float32)

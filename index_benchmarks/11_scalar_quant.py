@@ -8,7 +8,7 @@ for K in (1024, 4096):
     for c in ("sq8", "sq4", "pq16", "pq32x4"):
         run(K, "none", c)
 
-print("\nfinal design: 16384 lists, RAIR, PQ centres, adaptive probing")
+print("\n16384 lists, RAIR, PQ centres, adaptive probing")
 final_codes = [
     ("int8 64 B", "sq8"),
     ("int4 32 B", "sq4"),

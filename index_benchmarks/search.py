@@ -35,6 +35,23 @@ class Int8Router:
         ex = self.cn2[cand] - 2 * (self.Cn[cand] @ q)
         return cand[np.argsort(ex)][:maxp]
 
+    def adaptive(self, q, eps, maxp):
+        by_approx = np.argsort(self.approx(q), kind="stable")[: self.mult * maxp]
+        ex = 1 + self.cn2[by_approx] - 2 * (self.Cn[by_approx] @ q)
+        out = []
+        for e in eps:
+            w = self.mult
+            while True:
+                limit = (1 + e) * ex[:w].min()
+                need = self.mult * max(1, int((ex[:w] <= limit).sum()))
+                if need <= w or w >= len(ex):
+                    break
+                w = min(need, len(ex))
+            hits = np.where(ex[:w] <= limit)[0]
+            hits = hits[np.argsort(ex[hits], kind="stable")][:maxp]
+            out.append((e, w, by_approx[hits]))
+        return out
+
     def cost(self, p):
         K = len(self.Cn)
         return K * 64 * UNIT + 512 + K * 4 + min(K, self.mult * p) * (ROW_BYTES + C)
@@ -145,33 +162,38 @@ class MultiIndex:
 
 
 def sweep(X, Qs, gt, Cn, e_id, offs, code, router, nprobes, reranks, eps=None):
-    cn2 = (Cn * Cn).sum(1)
     maxp, pool = max(nprobes), 3 * max(reranks)
     acc = {}
     for qi in range(len(Qs)):
         q = Qs[qi]
         qcent = Cn @ q
-        order = router(q, maxp)
-        sizes = offs[order + 1] - offs[order]
-        ent = np.concatenate(
-            [np.arange(offs[c], offs[c + 1]) for c in order[sizes > 0]]
-        )
-        bnd = np.cumsum(sizes)
-        s = code.score(q, qcent[np.repeat(order, sizes)], ent)
-        truth = set(gt[qi])
         if eps is None:
-            settings = [(p, p) for p in nprobes]
+            order = router(q, maxp)
+            choices = [(p, router.cost(p), order[:p]) for p in nprobes]
         else:
-            dq = 1 + cn2[order] - 2 * qcent[order]
-            settings = [(e, int(max(1, (dq <= (1 + e) * dq[0]).sum()))) for e in eps]
-        for key, p in settings:
-            n = int(bnd[p - 1])
+            choices = [
+                (e, router.cost(w / router.mult), lists)
+                for e, w, lists in router.adaptive(q, eps, maxp)
+            ]
+        opened = np.unique(np.concatenate([lists for _, _, lists in choices]))
+        sizes = offs[opened + 1] - offs[opened]
+        ent = np.concatenate(
+            [np.arange(offs[c], offs[c + 1]) for c in opened[sizes > 0]]
+        )
+        owner = np.repeat(opened, sizes)
+        s_all = code.score(q, qcent[owner], ent)
+        truth = set(gt[qi])
+        for key, route_cost, lists in choices:
+            p = len(lists)
+            mine = np.isin(owner, lists)
+            n = int(mine.sum())
             if n == 0:
                 continue
+            s, ent_n = s_all[mine], ent[mine]
             k = min(n, pool)
-            top = np.argpartition(-s[:n], k - 1)[:k] if k < n else np.arange(n)
-            top = top[np.argsort(-s[:n][top], kind="stable")]
-            ids = e_id[ent[:n][top]]
+            top = np.argpartition(-s, k - 1)[:k] if k < n else np.arange(n)
+            top = top[np.argsort(-s[top], kind="stable")]
+            ids = e_id[ent_n[top]]
             _, first = np.unique(ids, return_index=True)
             cand = ids[np.sort(first)]
             for R in reranks:
@@ -180,7 +202,7 @@ def sweep(X, Qs, gt, Cn, e_id, offs, code, router, nprobes, reranks, eps=None):
                 best10 = c[np.lexsort((c, -ex))[:10]]
                 rec = len(truth & set(best10.tolist())) / 10
                 cost = (
-                    router.cost(p)
+                    route_cost
                     + p * 16
                     + n * code.bytes * UNIT
                     + code.fixed
@@ -297,7 +319,7 @@ def run(K, spill, code_name, router="exact", fine=False, adaptive=False):
     name = (
         f"ivf{K}_{spill}_{code_name}_{router}"
         + ("_fine" if fine else "")
-        + ("_adaptive" if adaptive else "")
+        + ("_adaptive_paid" if adaptive else "")
     )
     if NQ != 500:
         name += f"_q{NQ}"
