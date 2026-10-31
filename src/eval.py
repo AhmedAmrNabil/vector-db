@@ -62,16 +62,56 @@ def infer_tag(db_path):
     raise SystemExit("cannot infer --tag from db name")
 
 
+class _FileTally:
+    """Measurement only: wraps VecDB._read to add up the bytes each index file returned
+    during one query. The index code itself is unchanged; the wrapper calls the original
+    helper and reads the counter it updated."""
+
+    def __init__(self, cls, db_path):
+        self.cls, self.db_path, self.orig = cls, os.path.abspath(db_path), cls.__dict__["_read"]
+        self.files = {}
+        orig_fn = self.orig.__func__ if isinstance(self.orig, staticmethod) else self.orig
+        tally = self
+
+        def wrapped(ctr, path, *a, **k):
+            before = ctr.bytes_read
+            out = orig_fn(ctr, path, *a, **k)
+            name = "__db__" if os.path.abspath(path) == tally.db_path else os.path.basename(path)
+            tally.files[name] = tally.files.get(name, 0) + ctr.bytes_read - before
+            return out
+        cls._read = staticmethod(wrapped)
+
+    def restore(self):
+        self.cls._read = self.orig
+
+
 def run_knob(db, queries, gt, knob, mem_queries):
     n = len(queries)
     results, times, br, dbytes = [], [], 0, 0
-    for q in queries:
-        t = time.perf_counter()
-        res, b, d = db.retrieve(q[None, :], knob, 10)
-        times.append(time.perf_counter() - t)
-        results.extend(res)
-        br += b
-        dbytes += d
+    has_stats = hasattr(type(db), "query_stats") and "_read" in type(db).__dict__
+    per_query = []
+    tally = _FileTally(type(db), db.db_path) if has_stats else None
+    try:
+        for q in queries:
+            if tally:
+                tally.files = {}
+            t = time.perf_counter()
+            res, b, d = db.retrieve(q[None, :], knob, 10)
+            times.append(time.perf_counter() - t)
+            if len(set(res[0])) != len(res[0]):
+                raise SystemExit(f"duplicate ids in a result (knob {knob}): {res[0]}")
+            results.extend(res)
+            br += b
+            dbytes += d
+            if tally:
+                st = type(db).query_stats(dict(tally.files))
+                # the per-file tally must add up to the code's own counters
+                if st["bytes_read"] != b or st["dist_bytes"] != d:
+                    raise SystemExit(f"stage tally {st['bytes_read']}/{st['dist_bytes']} != counters {b}/{d}")
+                per_query.append(st)
+    finally:
+        if tally:
+            tally.restore()
     rec = recall_at_k(results, gt.tolist())
     # memory: tracemalloc peak above the level just before the call
     peak = 0
@@ -83,7 +123,18 @@ def run_knob(db, queries, gt, knob, mem_queries):
             db.retrieve(q[None, :], knob, 10)
             peak = max(peak, tracemalloc.get_traced_memory()[1] - base)
         tracemalloc.stop()
+    extra = {}
+    if per_query:
+        for key in per_query[0]:
+            if key in ("bytes_read", "dist_bytes"):
+                continue
+            v = np.array([pq[key] for pq in per_query], dtype=np.float64)
+            if key.startswith("cost_"):
+                extra[key] = float(v.mean())
+            else:
+                extra[key] = {"mean": float(v.mean()), "median": float(np.median(v)), "max": float(v.max())}
     return {
+        **extra,
         "knob": knob, "recall": rec,
         "cost": total_cost(br, dbytes) / n,
         "bytes_read": br / n, "dist_bytes": dbytes / n,
@@ -101,6 +152,7 @@ def main():
     ap.add_argument("--index", default=None, help="index_file_path to pass to VecDB (default: let VecDB choose)")
     ap.add_argument("--build", action="store_true", help="build the index first (new_db=True)")
     ap.add_argument("--nq", type=int, default=500, help="number of test queries to run")
+    ap.add_argument("--qset", default="", help="query-set name: loads queries_<tag>_<qset>.npy / gt_<tag>_<qset>.npy")
     ap.add_argument("--mem-queries", type=int, default=50, help="queries traced for peak memory")
     ap.add_argument("--json", default=None, help="write all results here")
     ap.add_argument("--label", default="")
@@ -124,11 +176,13 @@ def main():
     out["index_bytes"] = path_size(getattr(db, "index_path", None))
     print(f"index on disk: {out['index_bytes'] / 1e6:.1f} MB  ({getattr(db, 'index_path', None)})")
 
-    q = np.load(os.path.join(data_dir, f"queries_{tag}.npy"))[:args.nq]
-    gt = np.load(os.path.join(data_dir, f"gt_{tag}.npy"))[:args.nq]
+    suffix = f"_{args.qset}" if args.qset else ""
+    q = np.load(os.path.join(data_dir, f"queries_{tag}{suffix}.npy"))[:args.nq]
+    gt = np.load(os.path.join(data_dir, f"gt_{tag}{suffix}.npy"))[:args.nq]
     out["queries"] = len(q)
+    out["qset"] = args.qset
     rows = []
-    print(f"\n== tag={tag}  queries={len(q)} ==")
+    print(f"\n== tag={tag}  qset={args.qset or '-'}  queries={len(q)} ==")
     print(f"{'knob':>6} {'recall':>7} {'cost/q':>11} {'bytes_read':>11} {'dist_bytes':>11} "
           f"{'ms/q':>7} {'max ms':>7} {'peakKB':>8}")
     for k in knobs:
@@ -140,7 +194,16 @@ def main():
     sc, sl, per = score([(r["recall"], r["cost"]) for r in rows])
     print(f"score (spec, mean 10*log10) = {sc:.3f}   sum log10 = {sl:.3f}")
     print("  per target: " + "  ".join(f"{t}:{c:.3g}" for t, c in zip(TARGETS, per)))
-    out.update({"rows": rows, "score": sc, "score_sumlog10": sl, "per_target_cost": per})
+    margins = []
+    for t in TARGETS:
+        ok = [r for r in rows if r["recall"] >= t]
+        best = min(ok, key=lambda r: r["cost"]) if ok else None
+        margins.append(None if best is None else {"knob": best["knob"], "recall": best["recall"],
+                                                  "margin": best["recall"] - t})
+    shown = ["MISS" if m is None else "+%.4f(k=%d)" % (m["margin"], m["knob"]) for m in margins]
+    print("  margin above target: " + "  ".join(f"{t}:{x}" for t, x in zip(TARGETS, shown)))
+    out.update({"rows": rows, "score": sc, "score_sumlog10": sl, "per_target_cost": per,
+                "per_target_margin": margins})
 
     if args.json:
         os.makedirs(os.path.dirname(args.json) or ".", exist_ok=True)

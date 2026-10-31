@@ -4,9 +4,11 @@ make_data.py -- builds the evaluation data used by eval.py (run once).
 For a database file it produces, in --data-dir:
   db_<tag>.dat           (only with --subset N) random N-row subset of the 20M file
   db_<tag>_rowids.npy    row ids of the subset in the 20M file (sorted)
-  queries_<tag>.npy      the test queries, normalized, float32 (500, 64)
-  gt_<tag>.npy           (500, 10) int64 exact top-10 ids (dot product, float64,
-                         ties -> lower id), computed by brute force in chunks
+  queries_<tag>[_<set>].npy   the test queries, normalized, float32 (500, 64)
+  gt_<tag>[_<set>].npy        (500, 10) int64 exact top-10 ids (dot product, float64,
+                              ties -> lower id), computed by brute force in chunks
+  gt_scores_<tag>[_<set>].npy (500, 10) float64 exact top-10 similarities
+With --set NAME the files get the suffix _NAME (several query sets side by side).
 
 The queries are the held-out test sentences produced by the official
 generator (test_1234_500_emb_64.dat): real English sentences that are not rows
@@ -15,6 +17,7 @@ of the database, embedded with the same model.
 Usage
   python src/make_data.py --subset 1000000            # 1M random subset, tag "1M"
   python src/make_data.py --tag 20M                   # full 20M file, tag "20M"
+  python src/make_data.py --tag 20M --set B --queries test_5_500_emb_64.dat
 """
 
 import argparse
@@ -81,6 +84,7 @@ def main():
     ap.add_argument("--tag", default=None)
     ap.add_argument("--data-dir", default="data")
     ap.add_argument("--queries", default=TEST_QUERIES)
+    ap.add_argument("--set", default="", help="query-set name; adds _<set> to the output files")
     args = ap.parse_args()
     os.makedirs(args.data_dir, exist_ok=True)
 
@@ -103,8 +107,10 @@ def main():
     gt_i, gt_s = ground_truth(db_path, queries)
     n_db = os.path.getsize(db_path) // ROW_BYTES
     print(f"ground truth for {n_q} queries over {n_db:,} rows: {time.time() - t:.1f}s")
-    np.save(os.path.join(args.data_dir, f"queries_{tag}.npy"), queries)
-    np.save(os.path.join(args.data_dir, f"gt_{tag}.npy"), gt_i)
+    suffix = f"_{args.set}" if args.set else ""
+    np.save(os.path.join(args.data_dir, f"queries_{tag}{suffix}.npy"), queries)
+    np.save(os.path.join(args.data_dir, f"gt_{tag}{suffix}.npy"), gt_i)
+    np.save(os.path.join(args.data_dir, f"gt_scores_{tag}{suffix}.npy"), gt_s)
     print(f"top1 sim mean={gt_s[:, 0].mean():.3f}  top10 sim mean={gt_s[:, 9].mean():.3f}")
 
 
