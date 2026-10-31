@@ -72,12 +72,12 @@ KMEANS_SAMPLE = 2_000_000
 KMEANS_ITERS = 20
 RECHECK_PER_LIST = 4      # re-check 4 centres (approximate order) per list opened
 P_MAX = 320               # never open more lists than this
-RERANK_MIN = 100
+RERANK_MIN = 200
 RERANK_FRAC = 0.003
 TOP_T = int(os.environ.get("VECDB_TOP_T", "256"))   # top centres (env only for the build experiments)
 TOP_ITERS = 50
 BRANCH_MIN = 16
-BRANCH_PER_KNOB = 0.5
+BRANCH_PER_KNOB = 3
 ADC_CHUNK = 65_536        # entries scored per chunk (bounded memory)
 BUILD_THREADS = min(16, os.cpu_count() or 1)
 
