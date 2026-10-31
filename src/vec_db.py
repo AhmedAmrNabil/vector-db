@@ -77,7 +77,7 @@ P_MAX = 320               # never open more lists than this
 RERANK_MIN = 100
 RERANK_FRAC = 0.003
 ADC_CHUNK = 65_536        # entries scored per chunk (bounded memory)
-BUILD_THREADS = 16
+BUILD_THREADS = min(16, os.cpu_count() or 1)
 
 
 class _Counters:
@@ -151,7 +151,7 @@ def _nearest_chunked(X, C, cn):
 
     def work(a, b):
         out[a:b] = np.argmin(cn[None] - 2 * X[a:b] @ C.T, 1)
-    _parallel(work, _ranges(len(X), 4096))
+    _parallel(work, _ranges(len(X), 1024))      # (1024 x K) scores per thread
     return out
 
 
@@ -195,7 +195,7 @@ def _assign_rair(db, n, C):
         rows = np.arange(len(x))
         own[a:b] = p[:, 0]
         second[a:b] = np.where(w == 0, -1, p[rows, w])
-    _parallel(work, _ranges(n, 8192))
+    _parallel(work, _ranges(n, 512))            # (512 x K) scores + indices per thread
     return own, second
 
 
