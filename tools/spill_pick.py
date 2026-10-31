@@ -2,10 +2,11 @@
 
   R = max(RMIN, ceil(FRAC * n))              (the rule in src/vec_db.py)
   cost mirrors retrieve_one exactly:
-    bytes = meta 32 + cent_norm 4K + cent_cb 4096 + cent_codes 16K + 256*rechk
-          + offsets 16p + data_cb 4096 + codes 16n + ids 4*min(n, 2R) + rows 256*R'
-    dist  = 4096 + 16K + 256*rechk + 4096 + 16n + 256*R'
-  with R' = R if n >= 2R, else min(R, distinct rows among the n entries).
+    bytes = rb + data_cb 4096 + codes 16n + ids 4*min(n, 2R) + rows 256*R'
+    dist  = rd + 4096 + 16n + 256*R'
+  where rb / rd are the routing + small-file bytes / dist bytes of that query and knob,
+  recorded by the grid tool, and R' = R if n >= 2R, else min(R, distinct rows among the
+  n entries).
 
 usage (as a module): curves(grids, rule, rmin, frac) -> recall[knob], cost[knob]
        pick(recall, cost, margin) -> knobs; score(recall, cost, knobs)
@@ -32,19 +33,23 @@ def load(spec):
 
 def curves(g, rule="code", rmin=100, frac=0.003, fixed_R=None):
     K = int(g["K"])
-    p, rechk, n, dist = (g[f"{rule}_{k}"].astype(np.float64) for k in ("p", "rechk", "n", "dist"))
+    p, rechk, n, dist, rb, rd = (g[f"{rule}_{k}"].astype(np.float64) for k in ("p", "rechk", "n", "dist", "rb", "rd"))
     rank = g[f"{rule}_rank"]
     R = np.maximum(rmin, np.ceil(frac * n)) if fixed_R is None else np.full_like(n, float(fixed_R))
     if np.any(R > LMAX):
         raise ValueError("R beyond the ranks recorded by the grid")
     pool = np.minimum(n, 2 * R)
     Rp = np.where(n >= 2 * R, R, np.minimum(R, dist))
-    by = 32 + 4 * K + 4096 + 16 * K + 256 * rechk + 16 * p + 4096 + 16 * n + 4 * pool + 256 * Rp
-    di = 4096 + 16 * K + 256 * rechk + 4096 + 16 * n + 256 * Rp
+    by = rb + 4096 + 16 * n + 4 * pool + 256 * Rp
+    di = rd + 4096 + 16 * n + 256 * Rp
     cost = (by + 100 * di / 256).mean(0)
     rec = ((rank < R[..., None]).sum(2) / 10).mean(0)
-    return rec, cost, {"lists": p.mean(0), "scanned": n.mean(0), "reranked": Rp.mean(0),
-                       "rechecked": rechk.mean(0)}
+    extra = {"lists": p.mean(0), "scanned": n.mean(0), "reranked": Rp.mean(0),
+             "rechecked": rechk.mean(0)}
+    for key in ("B", "nf"):
+        if f"{rule}_{key}" in g:
+            extra[key] = g[f"{rule}_{key}"].mean(0)
+    return rec, cost, extra
 
 
 def pick(rec, cost, margin, knobs):
