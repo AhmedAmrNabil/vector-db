@@ -1,5 +1,5 @@
 """
-Tests for Spilled IVF-PQ16. Run:  python -m unittest discover -s tests -v
+Tests for Two-level Spilled IVF-PQ16. Run:  python -m unittest discover -s tests -v
 """
 
 import os
@@ -105,7 +105,7 @@ class TestRandomDB(Base):
         self.assertLess(costs[1], costs[2])
 
     def test_everything_opened_equals_brute_force(self):
-        self.patch(P_MAX=10 ** 6, RERANK_MIN=10 ** 6)
+        self.patch(P_MAX=10 ** 6, RERANK_MIN=10 ** 6, BRANCH_MIN=10 ** 6)
         rng = np.random.default_rng(3)
         for _ in range(5):
             q = rng.normal(size=D)
@@ -134,25 +134,25 @@ class TestRandomDB(Base):
 
 class TestCountersByHand(Base):
     """
-    8 rows, two obvious groups, K = 2, so no row is spilled (its own list always
-    wins the RAIR loss: 1.5*|x-c1|^2 vs ~2).
-      group A (ids 0, 3, 6) ~ e0        group B (ids 1, 2, 4, 5, 7) ~ e1
-    Fixed sizes: meta 4*8 = 32; cent_norm 2*4 = 8; cent_cb and data_cb
-    32*16*2*4 = 4096 each; cent_codes 2*16 = 32.
+    8 rows, two obvious groups, K = 2 centres, T = 2 top centres (one branch per
+    centre), no row spilled.  group A (ids 0, 3, 6) ~ e0, group B (1, 2, 4, 5, 7) ~ e1.
+    Fixed sizes: meta 5*8 = 40; top 2*256 = 512 (scored: 512 dist bytes); top_norm 8;
+    cent_cb and data_cb 4096 each (lookup tables: 4096 dist bytes each).
 
-    Query e0, knob 0 (eps = 0): re-check the first min(K, 4) = 2 centres
-    (2*256), open A, the next re-checked centre (B) is farther than 1.0*d1, stop.
-      bytes_read = 32 + 8 + 4096 + 32 + 512 + offsets 16 + 4096
-                 + codes 3*16 + ids 3*4 + rows 3*256                       = 9620
-      dist_bytes = cent LUT 4096 + cent codes 32 + re-check 512
-                 + data LUT 4096 + codes 3*16 + rows 3*256                 = 9552
-    Query (e0 + 0.5 e1) normalised, knob 1000 (eps = 10): d_B / d_A ~ 5.2 < 11,
-    so both lists open; still only 2 centres re-checked.
-      bytes_read = 32 + 8 + 4096 + 32 + 512 + 32 + 4096 + 8*16 + 8*4 + 8*256 = 11016
-      dist_bytes = 4096 + 32 + 512 + 4096 + 8*16 + 8*256                     = 10912
-    Same, with R forced to 2 (pool of 2R = 4 entries: 4 ids, 2 rows):
-      bytes_read = 11016 - 8*4 - 8*256 + 4*4 + 2*256 = 9464
-      dist_bytes = 10912 - 8*256 + 2*256             = 9376
+    Query e0, knob 0, B = min(T, max(16, 0)) = 2 branches:
+      branch_off 2*16, cent_codes 2*16, cent_norm 2*4, re-check min(2, 4) = 2 centres
+      bytes_read = 40 + 512 + 8 + 32 + 4096 + 32 + 8 + 512 + list_range 16 + 4096
+                 + codes 3*16 + ids 3*4 + rows 3*256                          = 10180
+      dist_bytes = 512 + 4096 + 32 + 512 + 4096 + 48 + 768                    = 10064
+    Same with BRANCH_MIN = 1 (only branch A: 1 centre scored, 1 re-checked):
+      bytes_read = 40 + 512 + 8 + 16 + 4096 + 16 + 4 + 256 + 16 + 4096 + 48 + 12 + 768 = 9888
+      dist_bytes = 512 + 4096 + 16 + 256 + 4096 + 48 + 768                    = 9792
+    Query (e0 + 0.5 e1) normalised, knob 1000: both lists open (d_B / d_A ~ 5.2 < 11)
+      bytes_read = 40 + 512 + 8 + 32 + 4096 + 32 + 8 + 512 + 32 + 4096 + 8*16 + 8*4 + 8*256 = 11576
+      dist_bytes = 512 + 4096 + 32 + 512 + 4096 + 128 + 2048                 = 11424
+    Same with R forced to 2 (pool 4 entries: 4 ids, 2 rows):
+      bytes_read = 11576 - 8*4 - 8*256 + 4*4 + 2*256 = 10024
+      dist_bytes = 11424 - 8*256 + 2*256             = 9888
     """
 
     def setUp(self):
@@ -170,24 +170,31 @@ class TestCountersByHand(Base):
     def test_counters_one_list(self):
         res, b, d = self.db.retrieve_one(np.eye(D)[0].astype(np.float32), 0, 10)
         self.assertEqual(sorted(res), [0, 3, 6])
-        self.assertEqual(b, 9620)
-        self.assertEqual(d, 9552)
+        self.assertEqual(b, 10180)
+        self.assertEqual(d, 10064)
+
+    def test_counters_one_branch(self):
+        self.patch(BRANCH_MIN=1)
+        res, b, d = self.db.retrieve_one(np.eye(D)[0].astype(np.float32), 0, 10)
+        self.assertEqual(sorted(res), [0, 3, 6])
+        self.assertEqual(b, 9888)
+        self.assertEqual(d, 9792)
 
     def test_counters_both_lists(self):
         q = unit(np.eye(D)[0] + 0.5 * np.eye(D)[1]).astype(np.float32)
         res, b, d = self.db.retrieve_one(q, 1000, 10)
         self.assertEqual(len(res), 8)
         self.assertEqual(sorted(res[:3]), [0, 3, 6])
-        self.assertEqual(b, 11016)
-        self.assertEqual(d, 10912)
+        self.assertEqual(b, 11576)
+        self.assertEqual(d, 11424)
 
     def test_counters_rerank_limited(self):
         self.patch(RERANK_MIN=2, RERANK_FRAC=0.0)
         q = unit(np.eye(D)[0] + 0.5 * np.eye(D)[1]).astype(np.float32)
         res, b, d = self.db.retrieve_one(q, 1000, 10)
         self.assertEqual(len(res), 2)
-        self.assertEqual(b, 9464)
-        self.assertEqual(d, 9376)
+        self.assertEqual(b, 10024)
+        self.assertEqual(d, 9888)
 
     def test_query_is_normalized(self):
         a = self.db.retrieve_one(np.eye(D)[0].astype(np.float32), 1000, 10)
@@ -203,6 +210,13 @@ class TestTies(Base):
         db = VecDB(self.db_path, new_db=True)
         res, _, _ = db.retrieve_one(e[0].astype(np.float32), 0, 3)
         self.assertEqual(res, [1, 3, 5])
+
+
+class TestBranchRule(unittest.TestCase):
+    def test_branches_grow_with_knob(self):
+        b = [vec_db.branch_count(k) for k in range(0, 1000, 7)]
+        self.assertEqual(b, sorted(b))
+        self.assertGreater(b[-1], b[0])
 
 
 class TestRerankFormula(unittest.TestCase):

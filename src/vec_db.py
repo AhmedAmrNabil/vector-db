@@ -1,52 +1,50 @@
 """
-vec_db.py  --  Spilled IVF-PQ16
+vec_db.py  --  Two-level Spilled IVF-PQ16
 
-An inverted file with K lists (16,384 on 20M rows). Every row is stored in its
-nearest list and, when RAIR says it helps, also in a second list ("spilling").
-Each stored entry is a 16-byte anisotropic 4-bit PQ code of the row's residual
-to its list's centre. The centres themselves are stored twice: as 16-byte PQ
-codes (cheap to score all of them) and as float32 (to re-check the best few).
+Same lists, spilling, entry codes and re-rank as Spilled IVF-PQ16; only the
+routing changes. Instead of scoring all K centres from their 16-byte PQ codes,
+a query first scores T top centres (float32; k-means over the K centres) and
+then scores, from their 16-byte PQ codes, only the centres of the B closest
+top centres ("branches"). The best of those are re-checked in float32 and
+opened with the same adaptive rule as Spilled IVF-PQ16.
 
 Knob (2nd parameter of retrieve_one): eps_pct, a non-negative integer.
-    eps = eps_pct / 100
-    A list is opened if its centre's exact squared distance to the query is at
-    most (1 + eps) * d1, where d1 is the distance of the first list opened,
-    up to P_MAX lists.
-Re-rank size (fixed formula of the knob's effect, not a second knob):
-    R = max(RERANK_MIN, ceil(RERANK_FRAC * entries scanned)), capped at the
-    number of distinct rows available.
+    eps = eps_pct / 100      (lists within (1 + eps) * d1 are opened, up to P_MAX)
+    B   = branch_count(eps_pct) = min(T, max(BRANCH_MIN, ceil(eps_pct * BRANCH_PER_KNOB)))
+    R   = max(RERANK_MIN, ceil(RERANK_FRAC * entries scanned))
 
-Index files (directory <db>.spill16.idx/ unless index_file_path is given):
-    meta.i64        int64   (4,)        [K, M, KSUB, number of entries E]
-    cent_cb.f32     float32 (M,16,ds)   PQ codebook of the centres (ds = 64/M)
-    cent_codes.u8   uint8   (K, M/2)    4-bit PQ codes of the centres, 2 per byte
-    cent_norm.f32   float32 (K,)        ||c||^2 of every centre
-    centroids.f32   float32 (K, 64)     exact centres (read only for re-checks)
-    offsets.i64     int64   (K+1,)      list j owns entries [offsets[j], offsets[j+1])
+Index files (directory <db>.spill16-2l.idx/ unless index_file_path is given):
+    meta.i64        int64   (5,)        [T, K, M, KSUB, number of entries E]
+    top.f32         float32 (T, 64)     top centres
+    top_norm.f32    float32 (T,)        ||t||^2
+    branch_off.i64  int64   (T+1,)      branch b owns centres [branch_off[b], branch_off[b+1])
+    cent_cb.f32     float32 (M,16,ds)   PQ codebook of the centres
+    cent_codes.u8   uint8   (K, M/2)    4-bit PQ codes of the centres, grouped by branch
+    cent_norm.f32   float32 (K,)        ||c||^2, grouped by branch
+    centroids.f32   float32 (K, 64)     exact centres, grouped by branch (re-checks only)
+    list_range.i64  int64   (K, 2)      entries [start, end) of each centre's list
     data_cb.f32     float32 (M,16,ds)   PQ codebook of the residuals
     codes.u8        uint8   (E, M/2)    4-bit anisotropic PQ code of each entry
     ids.i32         int32   (E,)        row id of each entry (a spilled row appears twice)
+codes.u8 / ids.i32 / data_cb.f32 / cent_cb.f32 are byte-identical to Spilled IVF-PQ16.
 
 One query (retrieve_one):
-    1. read meta, cent_norm, cent_cb, cent_codes; approximate distance of every
-       centre: ||c||^2 - 2 q.c~  (c~ = PQ-decoded centre)
-    2. walk the centres in approximate order: to choose the i-th list to open,
-       the first 4*i centres (approximate order) must have been re-checked
-       (read from centroids.f32, exact distance 1 + ||c||^2 - 2 q.c); the next
-       list is the closest re-checked centre not yet opened; stop at the first
-       one with distance > (1 + eps) * d1, or after P_MAX lists
-    3. read the opened lists' offsets; n = entries in them; R from the formula
-    4. read data_cb, build the lookup table, read and score every entry's code:
-       q.x ~ q.c + sum_m LUT[m, code_m]; keep the best 2R entries
-    5. read the 2R entries' row ids, drop repeated ids (keep the better copy),
-       keep the first R distinct rows
-    6. read those rows from the database, exact dot product, top_k (ties ->
-       lower id)
+    1. read meta, top, top_norm; exact distance to the T top centres
+    2. the B closest branches: read their branch_off pairs, then their blocks
+       of cent_codes and cent_norm; read cent_cb; approximate distance of every
+       centre in those branches
+    3. same adaptive rule as Spilled IVF-PQ16 over those centres: to choose the
+       i-th list, the first 4*i centres (approximate order) are re-checked in
+       float32; open the closest re-checked one not yet opened; stop at the first
+       with distance > (1 + eps) * d1, or after P_MAX lists
+    4. read the opened lists' ranges; n = entries; R from the formula
+    5-7. scan codes, keep the best 2R entries, de-duplicate row ids, exact
+       re-rank of the first R distinct rows (identical to Spilled IVF-PQ16)
 
 Cost accounting: every read goes through _read (adds the bytes it returned).
-dist_bytes: centre code 16 B each, centre-codebook lookup table 4096 B,
-re-checked centre 256 B each, data lookup table 4096 B, entry code 16 B each,
-re-ranked row 256 B each.
+dist_bytes: top centre 256 B each, centre code 16 B each, centre-codebook
+lookup table 4096 B, re-checked centre 256 B each, data lookup table 4096 B,
+entry code 16 B each, re-ranked row 256 B each.
 
 NO CACHE: __init__ stores only strings; retrieve_one rereads every file it
 needs on every call; counters live in a local object created per call.
@@ -76,6 +74,10 @@ RECHECK_PER_LIST = 4      # re-check 4 centres (approximate order) per list open
 P_MAX = 320               # never open more lists than this
 RERANK_MIN = 100
 RERANK_FRAC = 0.003
+TOP_T = int(os.environ.get("VECDB_TOP_T", "256"))   # top centres (env only for the build experiments)
+TOP_ITERS = 50
+BRANCH_MIN = 16
+BRANCH_PER_KNOB = 0.5
 ADC_CHUNK = 65_536        # entries scored per chunk (bounded memory)
 BUILD_THREADS = min(16, os.cpu_count() or 1)
 
@@ -101,6 +103,11 @@ def default_num_lists(n_rows: int) -> int:
 
 def rerank_count(n_entries: int) -> int:
     return int(max(RERANK_MIN, math.ceil(RERANK_FRAC * n_entries)))
+
+
+def branch_count(eps_pct: int) -> int:
+    """Branches opened; grows with the knob (a fixed B caps recall)."""
+    return int(max(BRANCH_MIN, math.ceil(eps_pct * BRANCH_PER_KNOB)))
 
 
 def _pack4(codes: np.ndarray) -> np.ndarray:
@@ -232,12 +239,39 @@ def _encode_aniso(db, C, e_id, e_cl, cb):
     return out
 
 
+def write_two_level(out_dir, C, cent_cb, cent_codes_packed, offsets, data_cb, n_entries, t=None):
+    """Top level + regrouped centre files. Used by _build_index and by the tool that
+    derives this index from a Spilled IVF-PQ16 index (so both give identical files).
+    codes.u8 / ids.i32 are not touched: list_range points into them unchanged."""
+    k = len(C)
+    t = min(TOP_T if t is None else t, k)
+    top = _kmeans_small(C.astype(np.float32), t, TOP_ITERS, seed=0).astype(np.float32)
+    tn = (top.astype(np.float64) ** 2).sum(1)
+    branch = _nearest_chunked(C, top, tn.astype(np.float32))
+    perm = np.argsort(branch, kind="stable")
+    branch_off = np.zeros(t + 1, np.int64)
+    branch_off[1:] = np.cumsum(np.bincount(branch, minlength=t))
+    ranges = np.stack([offsets[:-1], offsets[1:]], 1)[perm]
+    os.makedirs(out_dir, exist_ok=True)
+    w = lambda name, arr: arr.tofile(os.path.join(out_dir, name))
+    w("meta.i64", np.array([t, k, PQ_M, PQ_KSUB, n_entries], dtype=np.int64))
+    w("top.f32", top)
+    w("top_norm.f32", tn.astype(np.float32))
+    w("branch_off.i64", branch_off)
+    w("cent_cb.f32", cent_cb.astype(np.float32))
+    w("cent_codes.u8", cent_codes_packed[perm])
+    w("cent_norm.f32", (C.astype(np.float64) ** 2).sum(1).astype(np.float32)[perm])
+    w("centroids.f32", C.astype(np.float32)[perm])
+    w("list_range.i64", ranges.astype(np.int64))
+    w("data_cb.f32", data_cb.astype(np.float32))
+
+
 class VecDB:
     def __init__(self, database_file_path="saved_db.dat", index_file_path=None,
                  new_db=True) -> None:
         # Only strings are stored. Nothing is read here.
         self.db_path = database_file_path
-        self.index_path = index_file_path or (database_file_path + ".spill16.idx")
+        self.index_path = index_file_path or (database_file_path + ".spill16-2l.idx")
         if new_db:
             self._build_index()
 
@@ -311,15 +345,9 @@ class VecDB:
                                          - 2 * C[:, j * ds:(j + 1) * ds] @ cent_cb[j].T, 1)
                                for j in range(M)], 1)
 
-        np.array([k, M, PQ_KSUB, len(e_id)], dtype=np.int64).tofile(self._file("meta.i64"))
-        cent_cb.tofile(self._file("cent_cb.f32"))
-        _pack4(cent_codes).tofile(self._file("cent_codes.u8"))
-        (C.astype(np.float64) ** 2).sum(1).astype(np.float32).tofile(self._file("cent_norm.f32"))
-        C.tofile(self._file("centroids.f32"))
-        offsets.tofile(self._file("offsets.i64"))
-        data_cb.tofile(self._file("data_cb.f32"))
         codes.tofile(self._file("codes.u8"))
         e_id.astype(np.int32).tofile(self._file("ids.i32"))
+        write_two_level(self.index_path, C, cent_cb, _pack4(cent_codes), offsets, data_cb, len(e_id))
 
     # ------------------------------------------------------------------
     # The ONLY disk read used by retrieval. Counts what it returns.
@@ -346,31 +374,53 @@ class VecDB:
     # ------------------------------------------------------------------
     # Retrieval
     # ------------------------------------------------------------------
-    def _route(self, ctr, q, eps):
-        """Returns (opened list ids, q.c of each) following steps 1-2 of the docstring."""
-        k, m, ksub, _ = (int(v) for v in self._read(ctr, self._file("meta.i64"), np.int64, 1, (0, None)).ravel())
+    def _route(self, ctr, q, eps, eps_pct):
+        """Returns (opened list positions, q.c of each) following steps 1-3 of the docstring."""
+        t, k, m, ksub, _ = (int(v) for v in self._read(ctr, self._file("meta.i64"), np.int64, 1, (0, None)).ravel())
         ds = DIMENSION // m
-        cn2 = self._read(ctr, self._file("cent_norm.f32"), np.float32, 1, (0, None)).ravel()
+        # 1. top level, exact
+        top = self._read(ctr, self._file("top.f32"), np.float32, DIMENSION, (0, None))
+        tn = self._read(ctr, self._file("top_norm.f32"), np.float32, 1, (0, None)).ravel()
+        dt = 1.0 + tn - 2.0 * (top.astype(np.float64) @ q)
+        ctr.dist_bytes += t * ROW_BYTES
+        del top
+        # 2. centres of the B closest branches, approximate distances from their codes
+        b_n = min(t, branch_count(eps_pct))
+        br = np.argsort(dt, kind="stable")[:b_n]
+        boff = self._read(ctr, self._file("branch_off.i64"), np.int64, 1,
+                          np.stack([br, br + 1], 1).ravel()).reshape(-1, 2)
         cb = self._read(ctr, self._file("cent_cb.f32"), np.float32, ksub * ds, (0, None)).reshape(m, ksub, ds)
         lut = np.einsum("mkd,md->mk", cb.astype(np.float64), q.reshape(m, ds))
         ctr.dist_bytes += m * ksub * ds * FLOAT32_ELEMENT_SIZE
-        cc = self._read(ctr, self._file("cent_codes.u8"), np.uint8, m // 2, (0, None))
-        ctr.dist_bytes += k * (m // 2)
-        approx = cn2 - 2 * _adc(_byte_table(lut), cc)
-        del cc
-        order = np.argsort(approx, kind="stable")
+        table = _byte_table(lut)
+        cand, approx, cn2 = [], [], []
+        for a, b in boff:
+            a, b = int(a), int(b)
+            if b <= a:
+                continue
+            cc = self._read(ctr, self._file("cent_codes.u8"), np.uint8, m // 2, (a, b))
+            cnb = self._read(ctr, self._file("cent_norm.f32"), np.float32, 1, (a, b)).ravel()
+            ctr.dist_bytes += (b - a) * (m // 2)
+            approx.append(cnb - 2 * _adc(table, cc))
+            cn2.append(cnb)
+            cand.append(np.arange(a, b, dtype=np.int64))
+        cand, approx, cn2 = np.concatenate(cand), np.concatenate(approx), np.concatenate(cn2)
+        o = np.argsort(approx, kind="stable")
+        order, cn2 = cand[o], cn2[o]
+        kc = len(order)
 
-        p_max = min(P_MAX, k)
-        exact = np.empty(0, np.float64)        # exact distance of order[:checked]
+        # 3. adaptive opening with float32 re-checks (same rule as Spilled IVF-PQ16)
+        p_max = min(P_MAX, kc)
+        exact = np.empty(0, np.float64)
         qc_chk = np.empty(0, np.float64)
         taken = np.zeros(0, bool)
         opened, qcs = [], []
         d1 = None
         while len(opened) < p_max:
-            need = min(k, RECHECK_PER_LIST * (len(opened) + 1))
+            need = min(kc, RECHECK_PER_LIST * (len(opened) + 1))
             if need > len(exact):
-                new = order[len(exact):need]
-                rows = self._read(ctr, self._file("centroids.f32"), np.float32, DIMENSION, new)
+                new = np.arange(len(exact), need)
+                rows = self._read(ctr, self._file("centroids.f32"), np.float32, DIMENSION, order[new])
                 qc_new = rows.astype(np.float64) @ q
                 ctr.dist_bytes += len(new) * ROW_BYTES
                 exact = np.concatenate([exact, 1.0 + cn2[new] - 2.0 * qc_new])
@@ -393,7 +443,8 @@ class VecDB:
                      eps_pct: int, top_k: int = 10) -> Tuple[List[int], int, int]:
         """
         eps_pct (2nd parameter, the knob): open every list whose centre is within
-        (1 + eps_pct/100) * d1 of the query (squared distance), up to P_MAX lists.
+        (1 + eps_pct/100) * d1 of the query (squared distance), up to P_MAX lists,
+        among the centres of the branch_count(eps_pct) closest branches.
         Returns (top_k ids best first, bytes_read, dist_bytes).
         """
         query = np.asarray(query, dtype=np.float32)
@@ -406,12 +457,11 @@ class VecDB:
         eps = max(0, int(eps_pct)) / 100.0
 
         # 1-2. routing
-        lists, qcs = self._route(ctr, q, eps)
+        lists, qcs = self._route(ctr, q, eps, int(eps_pct))
         m = PQ_M
 
-        # 3. offsets of the opened lists, candidate count, re-rank size
-        pairs = np.stack([lists, lists + 1], axis=1).ravel()
-        off = self._read(ctr, self._file("offsets.i64"), np.int64, 1, pairs).reshape(-1, 2)
+        # 4. entry ranges of the opened lists, candidate count, re-rank size
+        off = self._read(ctr, self._file("list_range.i64"), np.int64, 2, lists)
         n = int(np.sum(off[:, 1] - off[:, 0]))
         if n == 0:
             return [], int(ctr.bytes_read), int(ctr.dist_bytes)
@@ -485,12 +535,13 @@ class VecDB:
     # Measurement helper (used by eval.py / tools, never by retrieval)
     # ------------------------------------------------------------------
     STAGES = {
-        "routing": ("cent_norm.f32", "cent_cb.f32", "cent_codes.u8", "centroids.f32"),
+        "routing": ("top.f32", "top_norm.f32", "branch_off.i64", "cent_norm.f32", "cent_cb.f32",
+                    "cent_codes.u8", "centroids.f32"),
         "scanning": ("data_cb.f32", "codes.u8"),
         "rerank": ("ids.i32", "__db__"),
-        "small": ("meta.i64", "offsets.i64"),
+        "small": ("meta.i64", "list_range.i64"),
     }
-    SCORED = ("cent_cb.f32", "cent_codes.u8", "centroids.f32", "data_cb.f32", "codes.u8", "__db__")
+    SCORED = ("top.f32", "cent_cb.f32", "cent_codes.u8", "centroids.f32", "data_cb.f32", "codes.u8", "__db__")
 
     @staticmethod
     def query_stats(files: dict) -> dict:
@@ -505,7 +556,9 @@ class VecDB:
             b = sum(g(f) for f in fs)
             d = sum(g(f) for f in fs if f in VecDB.SCORED)
             out["cost_" + stage] = b + 100 * d / 256
-        out["lists"] = g("offsets.i64") / 16
+        out["lists"] = g("list_range.i64") / 16
+        out["branches"] = g("branch_off.i64") / 16
+        out["centres_scored"] = g("cent_codes.u8") / (PQ_M // 2)
         out["rechecked"] = g("centroids.f32") / ROW_BYTES
         out["scanned"] = g("codes.u8") / (PQ_M // 2)
         out["ids_read"] = g("ids.i32") / 4
