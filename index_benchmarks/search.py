@@ -4,6 +4,25 @@ from codes import kmeans, get_code
 from index import centroids, build_lists, ground_truth
 
 
+def open_lists(exact, mult, eps, maxp):
+    taken = np.zeros(len(exact), bool)
+    lists = []
+    first, seen = None, 0
+    while len(lists) < min(maxp, len(exact)):
+        seen = min(len(exact), mult * (len(lists) + 1))
+        free = np.flatnonzero(~taken[:seen])
+        if len(free) == 0:
+            break
+        i = free[np.argmin(exact[free])]
+        if first is None:
+            first = exact[i]
+        elif exact[i] > (1 + eps) * first:
+            break
+        taken[i] = True
+        lists.append(i)
+    return seen, np.array(lists, dtype=np.int64)
+
+
 class ExactRouter:
     """float32 centres: read and compare all K of them."""
 
@@ -35,21 +54,23 @@ class Int8Router:
         ex = self.cn2[cand] - 2 * (self.Cn[cand] @ q)
         return cand[np.argsort(ex)][:maxp]
 
+    def _pool(self, q):
+        return np.argsort(self.approx(q), kind="stable")
+
+    def _exact(self, q, cand):
+        return (
+            self.dist(q, cand)
+            if hasattr(self, "dist")
+            else 1 + self.cn2[cand] - 2 * (self.Cn[cand] @ q)
+        )
+
     def adaptive(self, q, eps, maxp):
-        by_approx = np.argsort(self.approx(q), kind="stable")[: self.mult * maxp]
-        ex = 1 + self.cn2[by_approx] - 2 * (self.Cn[by_approx] @ q)
+        cand = self._pool(q)[: self.mult * maxp]
+        exact = self._exact(q, cand)
         out = []
         for e in eps:
-            w = self.mult
-            while True:
-                limit = (1 + e) * ex[:w].min()
-                need = self.mult * max(1, int((ex[:w] <= limit).sum()))
-                if need <= w or w >= len(ex):
-                    break
-                w = min(need, len(ex))
-            hits = np.where(ex[:w] <= limit)[0]
-            hits = hits[np.argsort(ex[hits], kind="stable")][:maxp]
-            out.append((e, w, by_approx[hits]))
+            w, pos = open_lists(exact, self.mult, e, maxp)
+            out.append((e, self.cost(w / self.mult), cand[pos]))
         return out
 
     def cost(self, p):
@@ -120,6 +141,45 @@ class PQRouter(NestedRouter):
         )
 
 
+class TwoLevelRouter(PQRouter):
+    def __init__(self, Cn, T=256, bmin=16, per=3, M=32, mult=4):
+        super().__init__(Cn, M, mult)
+        self.nb, self.cn2q = 4, self.cn2
+        self.T, self.bmin, self.per = T, bmin, per
+        self.top = kmeans(Cn.astype(np.float32), T, 50, seed=0).astype(np.float32)
+        self.t2 = (self.top.astype(np.float64) ** 2).sum(1).astype(np.float32)
+        a = np.argmin(self.t2[None] - 2 * Cn @ self.top.T, 1)
+        self.members = [np.where(a == i)[0] for i in range(T)]
+        self.cb_bytes = M * 16 * (DIM // M) * 4
+
+    def branches(self, knob):
+        return min(self.T, max(self.bmin, int(np.ceil(self.per * knob))))
+
+    def fixed_cost(self, b, n):
+        return (
+            self.T * (ROW_BYTES * UNIT + 4)
+            + b * 16
+            + self.cb_bytes * UNIT
+            + n * ((self.M / 2) * UNIT + self.nb)
+        )
+
+    def adaptive(self, q, eps, maxp):
+        d = 1 + self.t2 - 2 * (self.top.astype(np.float64) @ q)
+        order = np.argsort(d, kind="stable")
+        lut = np.einsum("mkd,md->mk", self.cb, q.reshape(self.M, DIM // self.M))
+        approx = self.cn2q - 2 * lut[np.arange(self.M)[None], self.codes].sum(1)
+        out = []
+        for e in eps:
+            b = self.branches(round(e * 100))
+            pool = np.concatenate([self.members[i] for i in order[:b]])
+            cand = pool[np.argsort(approx[pool], kind="stable")][: self.mult * maxp]
+            w, pos = open_lists(self._exact(q, cand), self.mult, e, maxp)
+            out.append(
+                (e, self.fixed_cost(b, len(pool)) + w * (ROW_BYTES + C), cand[pos])
+            )
+        return out
+
+
 class MultiIndex:
     """Inverted multi-index (CVPR'12): k-means with 256 centres on each half of the vector,
     a list is a pair (left, right), so 65,536 lists. Routing compares 2 x 256 half-centres.
@@ -171,10 +231,7 @@ def sweep(X, Qs, gt, Cn, e_id, offs, code, router, nprobes, reranks, eps=None):
             order = router(q, maxp)
             choices = [(p, router.cost(p), order[:p]) for p in nprobes]
         else:
-            choices = [
-                (e, router.cost(w / router.mult), lists)
-                for e, w, lists in router.adaptive(q, eps, maxp)
-            ]
+            choices = router.adaptive(q, eps, maxp)
         opened = np.unique(np.concatenate([lists for _, _, lists in choices]))
         sizes = offs[opened + 1] - offs[opened]
         ent = np.concatenate(
@@ -310,6 +367,8 @@ def make_router(kind, Cn):
         return Int8Router(Cn, 2)
     if kind == "int8n":
         return NestedRouter(Cn, 2)
+    if kind.startswith("two"):
+        return TwoLevelRouter(Cn, int(kind[3:]))
     if kind.startswith("pq"):
         return PQRouter(Cn, 32, int(kind[2:]))
     raise ValueError(kind)
@@ -319,7 +378,7 @@ def run(K, spill, code_name, router="exact", fine=False, adaptive=False):
     name = (
         f"ivf{K}_{spill}_{code_name}_{router}"
         + ("_fine" if fine else "")
-        + ("_adaptive_paid" if adaptive else "")
+        + ("_paid" if adaptive else "")
     )
     if NQ != 500:
         name += f"_q{NQ}"
