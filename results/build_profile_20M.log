@@ -1,0 +1,37 @@
+     0.0 s  peak      26 MB  between: start -> train centres
+   802.5 s  peak    7077 MB  train centres
+     0.0 s  peak    4942 MB  between: train centres -> assign rows + RAIR second list
+   783.8 s  peak    6447 MB  assign rows + RAIR second list
+     3.4 s  peak    6461 MB  between: assign rows + RAIR second list -> list PQ codebook (32 x k=16 on 200000 residuals, 15 iters)
+    15.4 s  peak    5756 MB  list PQ codebook (32 x k=16 on 200000 residuals, 15 iters)
+     0.0 s  peak    5754 MB  between: list PQ codebook (32 x k=16 on 200000 residuals, 15 iters) -> encode entries (anisotropic PQ)
+   450.2 s  peak    7259 MB  encode entries (anisotropic PQ)
+     0.0 s  peak    6330 MB  between: encode entries (anisotropic PQ) -> centre PQ codebook (32 x k=16 on 16384 centres, 25 iters)
+     1.0 s  peak    6330 MB  centre PQ codebook (32 x k=16 on 16384 centres, 25 iters)
+     0.0 s  peak    6330 MB  between: centre PQ codebook (32 x k=16 on 16384 centres, 25 iters) -> top level k-means (T=256, 16384 centres, 50 iters)
+     1.1 s  peak    6343 MB  top level k-means (T=256, 16384 centres, 50 iters)
+     0.7 s  peak    6340 MB  after: top level k-means (T=256, 16384 centres, 50 iters) (branch assignment, rounding, writing all files)
+total 2058.3 s, max step peak 7259 MB
+	Command being timed: "/home/habiba/Downloads/senior/ADB/vector-db/.venv/bin/python tools/build_profile.py . /home/habiba/Downloads/senior/ADB/vector-db/OpenSubtitles_en_20M_emb_64.dat data/20M.spill16-2l-i8.fresh.idx results/build_profile_20M.json"
+	User time (seconds): 26777.59
+	System time (seconds): 5387.77
+	Percent of CPU this job got: 1562%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 34:18.43
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 310900
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 46
+	Minor (reclaiming a frame) page faults: 86751828
+	Voluntary context switches: 490564
+	Involuntary context switches: 327221
+	Swaps: 0
+	File system inputs: 4992
+	File system outputs: 1226104
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

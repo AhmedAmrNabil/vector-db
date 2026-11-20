@@ -1,0 +1,410 @@
+{
+ "db": "/home/habiba/Downloads/senior/ADB/vector-db/OpenSubtitles_en_20M_emb_64.dat",
+ "tag": "20M",
+ "label": "",
+ "knobs": [
+  11,
+  15,
+  20,
+  28,
+  40,
+  59,
+  82
+ ],
+ "index_bytes": 627734472,
+ "queries": 500,
+ "qset": "A",
+ "rows": [
+  {
+   "cost_routing": 101785.339,
+   "cost_scanning": 151284.158,
+   "cost_rerank": 70698.808,
+   "cost_small": 85.248,
+   "lists": {
+    "mean": 2.828,
+    "median": 1.0,
+    "max": 45.0
+   },
+   "branches": {
+    "mean": 33.0,
+    "median": 33.0,
+    "max": 33.0
+   },
+   "centres_scored": {
+    "mean": 2298.636,
+    "median": 2290.0,
+    "max": 2804.0
+   },
+   "rechecked": {
+    "mean": 30.624,
+    "median": 16.0,
+    "max": 368.0
+   },
+   "scanned": {
+    "mean": 6543.288,
+    "median": 3801.5,
+    "max": 120606.0
+   },
+   "ids_read": {
+    "mean": 200.442,
+    "median": 200.0,
+    "max": 362.0
+   },
+   "reranked": {
+    "mean": 196.34,
+    "median": 200.0,
+    "max": 323.0
+   },
+   "knob": 11,
+   "recall": 0.772,
+   "cost": 323853.553,
+   "bytes_read": 236295.128,
+   "dist_bytes": 224149.568,
+   "time_mean_ms": 4.280745086143725,
+   "time_max_ms": 16.963943002338056,
+   "peak_mem_kb": 706.017578125
+  },
+  {
+   "cost_routing": 126235.608,
+   "cost_scanning": 203826.5095,
+   "cost_rerank": 70288.856,
+   "cost_small": 103.616,
+   "lists": {
+    "mean": 3.976,
+    "median": 2.0,
+    "max": 49.0
+   },
+   "branches": {
+    "mean": 45.0,
+    "median": 45.0,
+    "max": 45.0
+   },
+   "centres_scored": {
+    "mean": 3098.208,
+    "median": 3085.5,
+    "max": 3676.0
+   },
+   "rechecked": {
+    "mean": 39.808,
+    "median": 24.0,
+    "max": 400.0
+   },
+   "scanned": {
+    "mean": 8904.742,
+    "median": 4624.0,
+    "max": 109468.0
+   },
+   "ids_read": {
+    "mean": 200.66,
+    "median": 200.0,
+    "max": 329.0
+   },
+   "reranked": {
+    "mean": 195.186,
+    "median": 200.0,
+    "max": 279.0
+   },
+   "knob": 15,
+   "recall": 0.8138,
+   "cost": 400454.5895,
+   "bytes_read": 292336.752,
+   "dist_bytes": 276781.664,
+   "time_mean_ms": 5.0671759617107455,
+   "time_max_ms": 15.521982000791468,
+   "peak_mem_kb": 706.017578125
+  },
+  {
+   "cost_routing": 159103.6635,
+   "cost_scanning": 311173.7705,
+   "cost_rerank": 70379.416,
+   "cost_small": 142.112,
+   "lists": {
+    "mean": 6.382,
+    "median": 2.0,
+    "max": 102.0
+   },
+   "branches": {
+    "mean": 60.0,
+    "median": 60.0,
+    "max": 60.0
+   },
+   "centres_scored": {
+    "mean": 4080.142,
+    "median": 4061.5,
+    "max": 4794.0
+   },
+   "rechecked": {
+    "mean": 59.056,
+    "median": 24.0,
+    "max": 824.0
+   },
+   "scanned": {
+    "mean": 13729.338,
+    "median": 5946.0,
+    "max": 174570.0
+   },
+   "ids_read": {
+    "mean": 203.364,
+    "median": 200.0,
+    "max": 524.0
+   },
+   "reranked": {
+    "mean": 195.41,
+    "median": 198.0,
+    "max": 496.0
+   },
+   "knob": 20,
+   "recall": 0.8602000000000001,
+   "cost": 540798.962,
+   "bytes_read": 394443.112,
+   "dist_bytes": 374670.976,
+   "time_mean_ms": 6.568759358051466,
+   "time_max_ms": 26.910717999271583,
+   "peak_mem_kb": 786.845703125
+  },
+  {
+   "cost_routing": 222378.711,
+   "cost_scanning": 651904.6635,
+   "cost_rerank": 77572.704,
+   "cost_small": 268.352,
+   "lists": {
+    "mean": 14.272,
+    "median": 4.0,
+    "max": 291.0
+   },
+   "branches": {
+    "mean": 84.0,
+    "median": 84.0,
+    "max": 84.0
+   },
+   "centres_scored": {
+    "mean": 5619.964,
+    "median": 5595.0,
+    "max": 6334.0
+   },
+   "rechecked": {
+    "mean": 122.176,
+    "median": 40.0,
+    "max": 2336.0
+   },
+   "scanned": {
+    "mean": 29043.086,
+    "median": 8899.5,
+    "max": 531957.0
+   },
+   "ids_read": {
+    "mean": 228.806,
+    "median": 200.0,
+    "max": 1596.0
+   },
+   "reranked": {
+    "mean": 215.33,
+    "median": 197.0,
+    "max": 1465.0
+   },
+   "knob": 28,
+   "recall": 0.9104000000000001,
+   "cost": 952124.4305,
+   "bytes_read": 692129.768,
+   "dist_bytes": 665586.336,
+   "time_mean_ms": 10.134125911848969,
+   "time_max_ms": 73.24937199882697,
+   "peak_mem_kb": 786.970703125
+  },
+  {
+   "cost_routing": 354270.3725,
+   "cost_scanning": 1708205.0795,
+   "cost_rerank": 111523.088,
+   "cost_small": 667.36,
+   "lists": {
+    "mean": 39.21,
+    "median": 7.0,
+    "max": 320.0
+   },
+   "branches": {
+    "mean": 120.0,
+    "median": 120.0,
+    "max": 120.0
+   },
+   "centres_scored": {
+    "mean": 7920.066,
+    "median": 7907.0,
+    "max": 8692.0
+   },
+   "rechecked": {
+    "mean": 321.44,
+    "median": 64.0,
+    "max": 2560.0
+   },
+   "scanned": {
+    "mean": 76517.262,
+    "median": 17127.0,
+    "max": 690396.0
+   },
+   "ids_read": {
+    "mean": 341.146,
+    "median": 200.0,
+    "max": 2072.0
+   },
+   "reranked": {
+    "mean": 309.434,
+    "median": 198.0,
+    "max": 1794.0
+   },
+   "knob": 40,
+   "recall": 0.9514,
+   "cost": 2174665.9,
+   "bytes_read": 1574245.2,
+   "dist_bytes": 1537076.992,
+   "time_mean_ms": 18.359800586171332,
+   "time_max_ms": 96.92796600575093,
+   "peak_mem_kb": 1321.478515625
+  },
+  {
+   "cost_routing": 603145.2715,
+   "cost_scanning": 3993378.469,
+   "cost_rerank": 196181.528,
+   "cost_small": 1527.296,
+   "lists": {
+    "mean": 92.956,
+    "median": 23.5,
+    "max": 320.0
+   },
+   "branches": {
+    "mean": 177.0,
+    "median": 177.0,
+    "max": 177.0
+   },
+   "centres_scored": {
+    "mean": 11548.974,
+    "median": 11547.5,
+    "max": 12239.0
+   },
+   "rechecked": {
+    "mean": 750.384,
+    "median": 196.0,
+    "max": 2560.0
+   },
+   "scanned": {
+    "mean": 179221.684,
+    "median": 46779.5,
+    "max": 860557.0
+   },
+   "ids_read": {
+    "mean": 618.346,
+    "median": 200.0,
+    "max": 2582.0
+   },
+   "reranked": {
+    "mean": 544.124,
+    "median": 200.0,
+    "max": 2209.0
+   },
+   "knob": 59,
+   "recall": 0.9778,
+   "cost": 4794232.5645,
+   "bytes_read": 3462865.152,
+   "dist_bytes": 3408300.576,
+   "time_mean_ms": 34.62739182388759,
+   "time_max_ms": 102.52214500360424,
+   "peak_mem_kb": 1644.908203125
+  },
+  {
+   "cost_routing": 877071.9555,
+   "cost_scanning": 6457718.693,
+   "cost_rerank": 288887.448,
+   "cost_small": 2427.136,
+   "lists": {
+    "mean": 149.196,
+    "median": 86.0,
+    "max": 320.0
+   },
+   "branches": {
+    "mean": 246.0,
+    "median": 246.0,
+    "max": 246.0
+   },
+   "centres_scored": {
+    "mean": 15861.278,
+    "median": 15861.5,
+    "max": 16145.0
+   },
+   "rechecked": {
+    "mean": 1198.768,
+    "median": 696.0,
+    "max": 2560.0
+   },
+   "scanned": {
+    "mean": 289978.548,
+    "median": 183335.5,
+    "max": 860557.0
+   },
+   "ids_read": {
+    "mean": 925.03,
+    "median": 550.5,
+    "max": 2582.0
+   },
+   "reranked": {
+    "mean": 801.088,
+    "median": 473.5,
+    "max": 2209.0
+   },
+   "knob": 82,
+   "recall": 0.9938,
+   "cost": 7626105.2325,
+   "bytes_read": 5505020.72,
+   "dist_bytes": 5429976.352,
+   "time_mean_ms": 52.809727957996074,
+   "time_max_ms": 108.11387900321279,
+   "peak_mem_kb": 1737.783203125
+  }
+ ],
+ "score": 61.323756616794846,
+ "score_sumlog10": 42.92662963175639,
+ "per_target_cost": [
+  323853.553,
+  400454.5895,
+  540798.962,
+  952124.4305,
+  2174665.9,
+  7626105.2325,
+  7626105.2325
+ ],
+ "per_target_margin": [
+  {
+   "knob": 11,
+   "recall": 0.772,
+   "margin": 0.02200000000000002
+  },
+  {
+   "knob": 15,
+   "recall": 0.8138,
+   "margin": 0.013799999999999923
+  },
+  {
+   "knob": 20,
+   "recall": 0.8602000000000001,
+   "margin": 0.010200000000000098
+  },
+  {
+   "knob": 28,
+   "recall": 0.9104000000000001,
+   "margin": 0.010400000000000076
+  },
+  {
+   "knob": 40,
+   "recall": 0.9514,
+   "margin": 0.0014000000000000679
+  },
+  {
+   "knob": 82,
+   "recall": 0.9938,
+   "margin": 0.013800000000000034
+  },
+  {
+   "knob": 82,
+   "recall": 0.9938,
+   "margin": 0.0038000000000000256
+  }
+ ]
+}
