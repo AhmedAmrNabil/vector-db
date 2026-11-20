@@ -136,7 +136,7 @@ mean 55 ms, max 111 ms). Every query is far below the 3 s limit.
 - `eval.py` adds up the bytes returned by every file read during each query and stops if the
   sum differs from the counters `retrieve_one` returns; it also stops on duplicate ids. Both
   held on every query of every run above.
-- Inside `retrieve_one` (and `_route`, which it calls), `self` is only read: `self._read`
-  (a static method), `self._file(...)` (joins a name to the `self.index_path` string),
-  `self._route` and `self.db_path`. Nothing is written to `self`.
+- Inside `retrieve_one` (and the methods it calls: `_route`, `_scan`, `_query_table`), `self`
+  is only read: `self._read` (a static method), `self._file(...)` (joins a name to the
+  `self.index_path` string), those methods and `self.db_path`. Nothing is written to `self`.
 - `retrieve()` is the provided one, unchanged.

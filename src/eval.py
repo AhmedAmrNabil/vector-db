@@ -1,23 +1,26 @@
 """
-eval.py -- runs a VecDB over a list of knob values and reports, per knob, on the
-test queries: recall@10, mean cost per query, mean bytes_read, mean dist_bytes,
-mean / max time per query and peak retrieve memory (tracemalloc).
+eval.py -- runs VecDB over a list of knob values on one query set and reports, per knob:
+recall@10, mean cost per query, mean bytes_read and dist_bytes, mean / max time per
+query, peak retrieval memory (tracemalloc) and where the cost goes (query_stats).
 
-Score (as in the spec, section 6.4): for each recall target T, take the cheapest
-run whose recall >= T (penalty 7.12e9 if none), v(T) = 10*log10(cost);
-score = mean of the 7 values. Lower is better. We also print sum(log10(cost)),
-the form written in the overnight notes; both rank designs identically.
+Score (spec section 6.4): for each recall target T take the cheapest run whose recall
+is >= T (penalty 7.12e9 if none), v(T) = 10 * log10(cost); score = mean of the 7 values.
+Lower is better. sum(log10(cost)) is printed too; it ranks designs the same way.
+
+Checks on every query (the run stops if one fails): no duplicate ids in a result, and
+the bytes returned by each file read add up to the counters retrieve_one returns.
 
 Usage
-  python src/eval.py --db data/db_1M.dat --knobs 1,2,4,8,16,32,64 --build
-  python src/eval.py --db data/db_1M.dat --knobs ... --json results/x.json
+  python src/eval.py --db data/db_1M.dat --knobs 11,15,20,28,40,59,82 --build
+  python src/eval.py --db OpenSubtitles_en_20M_emb_64.dat --qset A --knobs ... --json out.json
 
-Data files (queries_<tag>.npy, gt_<tag>.npy) are produced by
+Query files (queries_<tag>[_<qset>].npy, gt_<tag>[_<qset>].npy) are made by
 make_data.py; <tag> is taken from the db file name (db_1M.dat -> 1M,
 OpenSubtitles_en_20M_emb_64.dat -> 20M) unless --tag is given.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import resource
@@ -28,25 +31,133 @@ import tracemalloc
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from vec_db import VecDB, recall_at_k, total_cost  # noqa: E402
+from vec_db import PQ_M, ROW_BYTES, VecDB, recall_at_k, total_cost  # noqa: E402
 
 TARGETS = [0.75, 0.80, 0.85, 0.90, 0.95, 0.98, 0.99]
 PENALTY = 7.12e9
 
+# Files read by each stage of a query ("__db__" = the database file).
+STAGES = {
+    "routing": ("top_centres", "top_scale", "top_norms", "branch_offsets", "centre_norms",
+                "centre_codebook", "centre_codes", "centres"),
+    "scanning": ("list_codebook", "list_codes"),
+    "rerank": ("list_ids", "__db__"),
+    "small": ("meta", "list_offsets"),
+}
+# Files whose bytes are all compared with the query (codes, codebooks, float32 rows):
+# for these, the dist_bytes of a query equal the bytes read from them.
+SCORED = ("top_centres", "centre_codebook", "centre_codes", "centres", "list_codebook",
+          "list_codes", "__db__")
+
 
 def score(points):
-    """points: list of (recall, cost). Returns (score_spec, score_sumlog10, per-target list)."""
+    """points: list of (recall, cost). Returns (spec score, sum of log10 costs, cost per target)."""
     per = []
     for t in TARGETS:
         ok = [c for r, c in points if r >= t]
-        c = min(ok) if ok else PENALTY
-        per.append(c)
+        per.append(min(ok) if ok else PENALTY)
     v = [10 * np.log10(c) for c in per]
     return float(np.mean(v)), float(np.sum(np.log10(per))), per
 
 
+def query_stats(files: dict) -> dict:
+    """files: bytes returned per file during ONE query (see file_tally). Rebuilds the two
+    counters from them, the cost of each stage, and how many items each stage touched."""
+    g = lambda f: files.get(f, 0)
+    out = {"bytes_read": sum(files.values()),
+           "dist_bytes": sum(g(f) for f in SCORED)}
+    for stage, fs in STAGES.items():
+        b = sum(g(f) for f in fs)
+        d = sum(g(f) for f in fs if f in SCORED)
+        out["cost_" + stage] = b + 100 * d / 256
+    out["lists"] = g("list_offsets") / 16
+    out["branches"] = g("branch_offsets") / 16
+    out["centres_scored"] = g("centre_codes") / (PQ_M // 2)
+    out["rechecked"] = g("centres") / ROW_BYTES
+    out["scanned"] = g("list_codes") / (PQ_M // 2)
+    out["ids_read"] = g("list_ids") / 4
+    out["reranked"] = g("__db__") / ROW_BYTES
+    return out
+
+
+@contextlib.contextmanager
+def file_tally(db_path):
+    """Measurement only. While active, every VecDB._read also adds the bytes it returned
+    to files[name] (name = index file name, "__db__" for the database). The index code is
+    unchanged: the wrapper calls the original _read and reads the counter it updated."""
+    files = {}
+    orig = VecDB.__dict__["_read"]
+    read = orig.__func__
+    db_path = os.path.abspath(db_path)
+
+    def wrapped(ctr, path, *a, **k):
+        before = ctr.bytes_read
+        out = read(ctr, path, *a, **k)
+        name = "__db__" if os.path.abspath(path) == db_path else os.path.basename(path)
+        files[name] = files.get(name, 0) + ctr.bytes_read - before
+        return out
+    VecDB._read = staticmethod(wrapped)
+    try:
+        yield files
+    finally:
+        VecDB._read = orig
+
+
+def peak_memory(db, queries, knob):
+    """Largest tracemalloc peak of one retrieve call, above the level just before it."""
+    peak = 0
+    tracemalloc.start()
+    for q in queries:
+        tracemalloc.reset_peak()
+        base = tracemalloc.get_traced_memory()[0]
+        db.retrieve(q[None, :], knob, 10)
+        peak = max(peak, tracemalloc.get_traced_memory()[1] - base)
+    tracemalloc.stop()
+    return peak
+
+
+def run_knob(db, queries, gt, knob, mem_queries):
+    n = len(queries)
+    results, times, per_query = [], [], []
+    br = dbytes = 0
+    with file_tally(db.db_path) as files:
+        for q in queries:
+            files.clear()
+            t = time.perf_counter()
+            res, b, d = db.retrieve(q[None, :], knob, 10)
+            times.append(time.perf_counter() - t)
+            if len(set(res[0])) != len(res[0]):
+                raise SystemExit(f"duplicate ids in a result (knob {knob}): {res[0]}")
+            st = query_stats(files)
+            if st["bytes_read"] != b or st["dist_bytes"] != d:
+                raise SystemExit(f"stage tally {st['bytes_read']}/{st['dist_bytes']} != counters {b}/{d}")
+            results.extend(res)
+            per_query.append(st)
+            br += b
+            dbytes += d
+
+    extra = {}
+    for key in per_query[0]:
+        if key in ("bytes_read", "dist_bytes"):
+            continue
+        v = np.array([pq[key] for pq in per_query], dtype=np.float64)
+        if key.startswith("cost_"):
+            extra[key] = float(v.mean())
+        else:
+            extra[key] = {"mean": float(v.mean()), "median": float(np.median(v)), "max": float(v.max())}
+    peak = peak_memory(db, queries[:mem_queries], knob) if mem_queries else 0
+    return {
+        **extra,
+        "knob": knob, "recall": recall_at_k(results, gt.tolist()),
+        "cost": total_cost(br, dbytes) / n,
+        "bytes_read": br / n, "dist_bytes": dbytes / n,
+        "time_mean_ms": 1000 * float(np.mean(times)), "time_max_ms": 1000 * float(np.max(times)),
+        "peak_mem_kb": peak / 1024,
+    }
+
+
 def path_size(p):
-    if p is None or not os.path.exists(p):
+    if not os.path.exists(p):
         return 0
     if os.path.isfile(p):
         return os.path.getsize(p)
@@ -62,93 +173,12 @@ def infer_tag(db_path):
     raise SystemExit("cannot infer --tag from db name")
 
 
-class _FileTally:
-    """Measurement only: wraps VecDB._read to add up the bytes each index file returned
-    during one query. The index code itself is unchanged; the wrapper calls the original
-    helper and reads the counter it updated."""
-
-    def __init__(self, cls, db_path):
-        self.cls, self.db_path, self.orig = cls, os.path.abspath(db_path), cls.__dict__["_read"]
-        self.files = {}
-        orig_fn = self.orig.__func__ if isinstance(self.orig, staticmethod) else self.orig
-        tally = self
-
-        def wrapped(ctr, path, *a, **k):
-            before = ctr.bytes_read
-            out = orig_fn(ctr, path, *a, **k)
-            name = "__db__" if os.path.abspath(path) == tally.db_path else os.path.basename(path)
-            tally.files[name] = tally.files.get(name, 0) + ctr.bytes_read - before
-            return out
-        cls._read = staticmethod(wrapped)
-
-    def restore(self):
-        self.cls._read = self.orig
-
-
-def run_knob(db, queries, gt, knob, mem_queries):
-    n = len(queries)
-    results, times, br, dbytes = [], [], 0, 0
-    has_stats = hasattr(type(db), "query_stats") and "_read" in type(db).__dict__
-    per_query = []
-    tally = _FileTally(type(db), db.db_path) if has_stats else None
-    try:
-        for q in queries:
-            if tally:
-                tally.files = {}
-            t = time.perf_counter()
-            res, b, d = db.retrieve(q[None, :], knob, 10)
-            times.append(time.perf_counter() - t)
-            if len(set(res[0])) != len(res[0]):
-                raise SystemExit(f"duplicate ids in a result (knob {knob}): {res[0]}")
-            results.extend(res)
-            br += b
-            dbytes += d
-            if tally:
-                st = type(db).query_stats(dict(tally.files))
-                # the per-file tally must add up to the code's own counters
-                if st["bytes_read"] != b or st["dist_bytes"] != d:
-                    raise SystemExit(f"stage tally {st['bytes_read']}/{st['dist_bytes']} != counters {b}/{d}")
-                per_query.append(st)
-    finally:
-        if tally:
-            tally.restore()
-    rec = recall_at_k(results, gt.tolist())
-    # memory: tracemalloc peak above the level just before the call
-    peak = 0
-    if mem_queries:
-        tracemalloc.start()
-        for q in queries[:mem_queries]:
-            tracemalloc.reset_peak()
-            base = tracemalloc.get_traced_memory()[0]
-            db.retrieve(q[None, :], knob, 10)
-            peak = max(peak, tracemalloc.get_traced_memory()[1] - base)
-        tracemalloc.stop()
-    extra = {}
-    if per_query:
-        for key in per_query[0]:
-            if key in ("bytes_read", "dist_bytes"):
-                continue
-            v = np.array([pq[key] for pq in per_query], dtype=np.float64)
-            if key.startswith("cost_"):
-                extra[key] = float(v.mean())
-            else:
-                extra[key] = {"mean": float(v.mean()), "median": float(np.median(v)), "max": float(v.max())}
-    return {
-        **extra,
-        "knob": knob, "recall": rec,
-        "cost": total_cost(br, dbytes) / n,
-        "bytes_read": br / n, "dist_bytes": dbytes / n,
-        "time_mean_ms": 1000 * float(np.mean(times)), "time_max_ms": 1000 * float(np.max(times)),
-        "peak_mem_kb": peak / 1024,
-    }
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", required=True)
     ap.add_argument("--knobs", required=True, help="comma separated knob values")
     ap.add_argument("--tag", default=None)
-    ap.add_argument("--data-dir", default=None, help="default: directory of --db, else ./data")
+    ap.add_argument("--data-dir", default=None, help="default: directory of --db for db_<tag>.dat, else ./data")
     ap.add_argument("--index", default=None, help="index_file_path to pass to VecDB (default: let VecDB choose)")
     ap.add_argument("--build", action="store_true", help="build the index first (new_db=True)")
     ap.add_argument("--nq", type=int, default=500, help="number of test queries to run")
@@ -173,8 +203,8 @@ def main():
         print(f"build: {out['build_s']:.1f}s, peak RSS {out['build_peak_rss_mb']:.0f} MB")
     else:
         db = VecDB(database_file_path=args.db, index_file_path=args.index, new_db=False)
-    out["index_bytes"] = path_size(getattr(db, "index_path", None))
-    print(f"index on disk: {out['index_bytes'] / 1e6:.1f} MB  ({getattr(db, 'index_path', None)})")
+    out["index_bytes"] = path_size(db.index_path)
+    print(f"index on disk: {out['index_bytes'] / 1e6:.1f} MB  ({db.index_path})")
 
     suffix = f"_{args.qset}" if args.qset else ""
     q = np.load(os.path.join(data_dir, f"queries_{tag}{suffix}.npy"))[:args.nq]
@@ -191,6 +221,7 @@ def main():
         print(f"{k:>6} {r['recall']:>7.4f} {r['cost']:>11.4g} {r['bytes_read']:>11.4g} "
               f"{r['dist_bytes']:>11.4g} {r['time_mean_ms']:>7.1f} {r['time_max_ms']:>7.1f} "
               f"{r['peak_mem_kb']:>8.0f}", flush=True)
+
     sc, sl, per = score([(r["recall"], r["cost"]) for r in rows])
     print(f"score (spec, mean 10*log10) = {sc:.3f}   sum log10 = {sl:.3f}")
     print("  per target: " + "  ".join(f"{t}:{c:.3g}" for t, c in zip(TARGETS, per)))

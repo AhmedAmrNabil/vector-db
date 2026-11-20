@@ -1,5 +1,6 @@
 """
-Tests for Two-level Spilled IVF-PQ16 (int8 top centres, 8 re-checks, pool R). Run:  python -m unittest discover -s tests -v
+Tests for the two-level spilled IVF-PQ index in src/vec_db.py.
+Run:  python -m unittest discover -s tests -v
 """
 
 import os
@@ -12,6 +13,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 import vec_db  # noqa: E402
+from eval import file_tally, query_stats  # noqa: E402
 from vec_db import VecDB  # noqa: E402
 
 D = 64
@@ -116,19 +118,9 @@ class TestRandomDB(Base):
 
     def test_query_stats_match_counters(self):
         """The per-file tally used by eval.py adds up to the code's counters."""
-        tally = {}
-        orig = VecDB.__dict__["_read"].__func__
-
-        def wrapped(ctr, path, *a):
-            before = ctr.bytes_read
-            out = orig(ctr, path, *a)
-            name = "__db__" if os.path.abspath(path) == os.path.abspath(self.db_path) else os.path.basename(path)
-            tally[name] = tally.get(name, 0) + ctr.bytes_read - before
-            return out
-        VecDB._read = staticmethod(wrapped)
-        self.addCleanup(setattr, VecDB, "_read", staticmethod(orig))
-        _, b, d = self.db.retrieve_one(np.ones(D, np.float32), 40, 10)
-        st = VecDB.query_stats(tally)
+        with file_tally(self.db_path) as files:
+            _, b, d = self.db.retrieve_one(np.ones(D, np.float32), 40, 10)
+        st = query_stats(files)
         self.assertEqual((st["bytes_read"], st["dist_bytes"]), (b, d))
 
 
@@ -226,20 +218,10 @@ class TestLayout(TestRandomDB):
         self.assertTrue(all((i, int(nearest[i])) in stored for i in range(len(self.x))))
 
     def test_pool_is_R(self):
-        tally = {}
-        orig = VecDB.__dict__["_read"].__func__
-
-        def wrapped(ctr, path, *a):
-            before = ctr.bytes_read
-            out = orig(ctr, path, *a)
-            name = "__db__" if os.path.abspath(path) == os.path.abspath(self.db_path) else os.path.basename(path)
-            tally[name] = tally.get(name, 0) + ctr.bytes_read - before
-            return out
-        VecDB._read = staticmethod(wrapped)
-        self.addCleanup(setattr, VecDB, "_read", staticmethod(orig))
         self.patch(RERANK_MIN=20, RERANK_FRAC=0.0)
-        self.db.retrieve_one(np.ones(D, np.float32), 200, 10)
-        st = VecDB.query_stats(tally)
+        with file_tally(self.db_path) as files:
+            self.db.retrieve_one(np.ones(D, np.float32), 200, 10)
+        st = query_stats(files)
         self.assertGreater(st["scanned"], 20)
         self.assertEqual(st["ids_read"], 20)
         self.assertLessEqual(st["reranked"], 20)
