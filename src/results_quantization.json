@@ -1,0 +1,835 @@
+{
+  "SQ8_Pure_K8192": [
+    {
+      "name": "SQ8 Pure (K=8192)",
+      "params": {
+        "W": 8,
+        "fraction": 0.001,
+        "rerank_m": 0
+      },
+      "recall": 0.7920000000000001,
+      "bytes_read": 2710800.992,
+      "dist_bytes": 2582178.816,
+      "cost": 3719464.592,
+      "latency_ms": 4.0390825271606445
+    },
+    {
+      "name": "SQ8 Pure (K=8192)",
+      "params": {
+        "W": 16,
+        "fraction": 0.002,
+        "rerank_m": 0
+      },
+      "recall": 0.8304000000000001,
+      "bytes_read": 3158903.856,
+      "dist_bytes": 3003922.688,
+      "cost": 4332311.156,
+      "latency_ms": 5.522043704986572
+    },
+    {
+      "name": "SQ8 Pure (K=8192)",
+      "params": {
+        "W": 33,
+        "fraction": 0.004,
+        "rerank_m": 0
+      },
+      "recall": 0.866,
+      "bytes_read": 4076614.992,
+      "dist_bytes": 3867650.816,
+      "cost": 5587416.092,
+      "latency_ms": 9.068824768066406
+    },
+    {
+      "name": "SQ8 Pure (K=8192)",
+      "params": {
+        "W": 66,
+        "fraction": 0.008,
+        "rerank_m": 0
+      },
+      "recall": 0.8864000000000001,
+      "bytes_read": 5808877.456,
+      "dist_bytes": 5498015.488,
+      "cost": 7956539.756,
+      "latency_ms": 17.80116844177246
+    },
+    {
+      "name": "SQ8 Pure (K=8192)",
+      "params": {
+        "W": 98,
+        "fraction": 0.012,
+        "rerank_m": 0
+      },
+      "recall": 0.8964000000000001,
+      "bytes_read": 7454537.84,
+      "dist_bytes": 7046872.32,
+      "cost": 10207222.34,
+      "latency_ms": 31.968913555145264
+    },
+    {
+      "name": "SQ8 Pure (K=8192)",
+      "params": {
+        "W": 131,
+        "fraction": 0.016,
+        "rerank_m": 0
+      },
+      "recall": 0.9038000000000002,
+      "bytes_read": 9145614.88,
+      "dist_bytes": 8638474.24,
+      "cost": 12520018.88,
+      "latency_ms": 41.16631317138672
+    },
+    {
+      "name": "SQ8 Pure (K=8192)",
+      "params": {
+        "W": 205,
+        "fraction": 0.025,
+        "rerank_m": 0
+      },
+      "recall": 0.9098,
+      "bytes_read": 12904404.504,
+      "dist_bytes": 12176158.592,
+      "cost": 17660716.454,
+      "latency_ms": 88.92770433425903
+    },
+    {
+      "name": "SQ8 Pure (K=8192)",
+      "params": {
+        "W": 328,
+        "fraction": 0.04,
+        "rerank_m": 0
+      },
+      "recall": 0.9134000000000001,
+      "bytes_read": 19080145.464,
+      "dist_bytes": 17988620.672,
+      "cost": 26106950.414,
+      "latency_ms": 103.17422389984131
+    },
+    {
+      "name": "SQ8 Pure (K=8192)",
+      "params": {
+        "W": 492,
+        "fraction": 0.06,
+        "rerank_m": 0
+      },
+      "recall": 0.9162,
+      "bytes_read": 27159415.864,
+      "dist_bytes": 25592639.872,
+      "cost": 37156540.814,
+      "latency_ms": 115.47309017181396
+    }
+  ],
+  "SQ8_Rerank50_K8192": [
+    {
+      "name": "SQ8 + Rerank-50 (K=8192)",
+      "params": {
+        "W": 8,
+        "fraction": 0.001,
+        "rerank_m": 50
+      },
+      "recall": 0.8482000000000001,
+      "bytes_read": 2723600.992,
+      "dist_bytes": 2594978.816,
+      "cost": 3737264.592,
+      "latency_ms": 16.099586486816406
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=8192)",
+      "params": {
+        "W": 16,
+        "fraction": 0.002,
+        "rerank_m": 50
+      },
+      "recall": 0.8904000000000001,
+      "bytes_read": 3171703.856,
+      "dist_bytes": 3016722.688,
+      "cost": 4350111.156,
+      "latency_ms": 8.526606559753418
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=8192)",
+      "params": {
+        "W": 33,
+        "fraction": 0.004,
+        "rerank_m": 50
+      },
+      "recall": 0.9296,
+      "bytes_read": 4089414.992,
+      "dist_bytes": 3880450.816,
+      "cost": 5605216.092,
+      "latency_ms": 8.017569541931152
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=8192)",
+      "params": {
+        "W": 66,
+        "fraction": 0.008,
+        "rerank_m": 50
+      },
+      "recall": 0.9544,
+      "bytes_read": 5821677.456,
+      "dist_bytes": 5510815.488,
+      "cost": 7974339.756,
+      "latency_ms": 16.25604820251465
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=8192)",
+      "params": {
+        "W": 98,
+        "fraction": 0.012,
+        "rerank_m": 50
+      },
+      "recall": 0.9653999999999999,
+      "bytes_read": 7467337.84,
+      "dist_bytes": 7059672.32,
+      "cost": 10225022.34,
+      "latency_ms": 32.06959581375122
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=8192)",
+      "params": {
+        "W": 131,
+        "fraction": 0.016,
+        "rerank_m": 50
+      },
+      "recall": 0.9743999999999999,
+      "bytes_read": 9158414.88,
+      "dist_bytes": 8651274.24,
+      "cost": 12537818.88,
+      "latency_ms": 22.547345638275146
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=8192)",
+      "params": {
+        "W": 205,
+        "fraction": 0.025,
+        "rerank_m": 50
+      },
+      "recall": 0.9825999999999999,
+      "bytes_read": 12917204.504,
+      "dist_bytes": 12188958.592,
+      "cost": 17678516.454,
+      "latency_ms": 39.39507722854614
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=8192)",
+      "params": {
+        "W": 328,
+        "fraction": 0.04,
+        "rerank_m": 50
+      },
+      "recall": 0.988,
+      "bytes_read": 19092945.464,
+      "dist_bytes": 18001420.672,
+      "cost": 26124750.414,
+      "latency_ms": 56.75976753234863
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=8192)",
+      "params": {
+        "W": 492,
+        "fraction": 0.06,
+        "rerank_m": 50
+      },
+      "recall": 0.9915999999999999,
+      "bytes_read": 27172215.864,
+      "dist_bytes": 25605439.872,
+      "cost": 37174340.814,
+      "latency_ms": 74.8194694519043
+    }
+  ],
+  "SQ8_Pure_K16384": [
+    {
+      "name": "SQ8 Pure (K=16384)",
+      "params": {
+        "W": 16,
+        "fraction": 0.001,
+        "rerank_m": 0
+      },
+      "recall": 0.82,
+      "bytes_read": 4922444.664,
+      "dist_bytes": 4694566.272,
+      "cost": 6756259.614,
+      "latency_ms": 7.8102707862854
+    },
+    {
+      "name": "SQ8 Pure (K=16384)",
+      "params": {
+        "W": 33,
+        "fraction": 0.002,
+        "rerank_m": 0
+      },
+      "recall": 0.848,
+      "bytes_read": 5410832.496,
+      "dist_bytes": 5154225.408,
+      "cost": 7424201.796,
+      "latency_ms": 9.599585056304932
+    },
+    {
+      "name": "SQ8 Pure (K=16384)",
+      "params": {
+        "W": 66,
+        "fraction": 0.004,
+        "rerank_m": 0
+      },
+      "recall": 0.8712000000000002,
+      "bytes_read": 6308030.208,
+      "dist_bytes": 5998646.784,
+      "cost": 8651251.608,
+      "latency_ms": 13.36272382736206
+    },
+    {
+      "name": "SQ8 Pure (K=16384)",
+      "params": {
+        "W": 131,
+        "fraction": 0.008,
+        "rerank_m": 0
+      },
+      "recall": 0.8922000000000001,
+      "bytes_read": 8028920.624,
+      "dist_bytes": 7618308.352,
+      "cost": 11004822.324,
+      "latency_ms": 30.215872287750244
+    },
+    {
+      "name": "SQ8 Pure (K=16384)",
+      "params": {
+        "W": 197,
+        "fraction": 0.012,
+        "rerank_m": 0
+      },
+      "recall": 0.9000000000000001,
+      "bytes_read": 9742269.84,
+      "dist_bytes": 9230872.32,
+      "cost": 13348079.34,
+      "latency_ms": 38.266669273376465
+    },
+    {
+      "name": "SQ8 Pure (K=16384)",
+      "params": {
+        "W": 262,
+        "fraction": 0.016,
+        "rerank_m": 0
+      },
+      "recall": 0.905,
+      "bytes_read": 11407114.656,
+      "dist_bytes": 10797785.088,
+      "cost": 15624999.456,
+      "latency_ms": 47.75707197189331
+    },
+    {
+      "name": "SQ8 Pure (K=16384)",
+      "params": {
+        "W": 410,
+        "fraction": 0.025,
+        "rerank_m": 0
+      },
+      "recall": 0.9116000000000002,
+      "bytes_read": 15142375.736,
+      "dist_bytes": 14313324.928,
+      "cost": 20733518.286,
+      "latency_ms": 64.23965978622437
+    },
+    {
+      "name": "SQ8 Pure (K=16384)",
+      "params": {
+        "W": 655,
+        "fraction": 0.04,
+        "rerank_m": 0
+      },
+      "recall": 0.9152,
+      "bytes_read": 21190884.616,
+      "dist_bytes": 20006039.168,
+      "cost": 29005743.666,
+      "latency_ms": 87.57877445220947
+    },
+    {
+      "name": "SQ8 Pure (K=16384)",
+      "params": {
+        "W": 983,
+        "fraction": 0.06,
+        "rerank_m": 0
+      },
+      "recall": 0.9166000000000001,
+      "bytes_read": 29202320.256,
+      "dist_bytes": 27546213.888,
+      "cost": 39962560.056,
+      "latency_ms": 114.32260417938232
+    }
+  ],
+  "SQ8_Rerank50_K16384": [
+    {
+      "name": "SQ8 + Rerank-50 (K=16384)",
+      "params": {
+        "W": 16,
+        "fraction": 0.001,
+        "rerank_m": 50
+      },
+      "recall": 0.8774000000000001,
+      "bytes_read": 4935244.664,
+      "dist_bytes": 4707366.272,
+      "cost": 6774059.614,
+      "latency_ms": 5.223256587982178
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=16384)",
+      "params": {
+        "W": 33,
+        "fraction": 0.002,
+        "rerank_m": 50
+      },
+      "recall": 0.9097999999999999,
+      "bytes_read": 5423632.496,
+      "dist_bytes": 5167025.408,
+      "cost": 7442001.796,
+      "latency_ms": 7.517271995544434
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=16384)",
+      "params": {
+        "W": 66,
+        "fraction": 0.004,
+        "rerank_m": 50
+      },
+      "recall": 0.9376,
+      "bytes_read": 6320830.208,
+      "dist_bytes": 6011446.784,
+      "cost": 8669051.608,
+      "latency_ms": 10.128479480743408
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=16384)",
+      "params": {
+        "W": 131,
+        "fraction": 0.008,
+        "rerank_m": 50
+      },
+      "recall": 0.9614000000000001,
+      "bytes_read": 8041720.624,
+      "dist_bytes": 7631108.352,
+      "cost": 11022622.324,
+      "latency_ms": 12.900939464569092
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=16384)",
+      "params": {
+        "W": 197,
+        "fraction": 0.012,
+        "rerank_m": 50
+      },
+      "recall": 0.9712000000000001,
+      "bytes_read": 9755069.84,
+      "dist_bytes": 9243672.32,
+      "cost": 13365879.34,
+      "latency_ms": 17.42732048034668
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=16384)",
+      "params": {
+        "W": 262,
+        "fraction": 0.016,
+        "rerank_m": 50
+      },
+      "recall": 0.978,
+      "bytes_read": 11419914.656,
+      "dist_bytes": 10810585.088,
+      "cost": 15642799.456,
+      "latency_ms": 22.60072088241577
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=16384)",
+      "params": {
+        "W": 410,
+        "fraction": 0.025,
+        "rerank_m": 50
+      },
+      "recall": 0.9854,
+      "bytes_read": 15155175.736,
+      "dist_bytes": 14326124.928,
+      "cost": 20751318.286,
+      "latency_ms": 32.09402847290039
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=16384)",
+      "params": {
+        "W": 655,
+        "fraction": 0.04,
+        "rerank_m": 50
+      },
+      "recall": 0.991,
+      "bytes_read": 21203684.616,
+      "dist_bytes": 20018839.168,
+      "cost": 29023543.666,
+      "latency_ms": 44.99518442153931
+    },
+    {
+      "name": "SQ8 + Rerank-50 (K=16384)",
+      "params": {
+        "W": 983,
+        "fraction": 0.06,
+        "rerank_m": 50
+      },
+      "recall": 0.9932000000000001,
+      "bytes_read": 29215120.256,
+      "dist_bytes": 27559013.888,
+      "cost": 39980360.056,
+      "latency_ms": 88.89306116104126
+    }
+  ],
+  "SQ8_c8_Rerank50_K8192": [
+    {
+      "name": "SQ8 (c8) + Rerank-50 (K=8192)",
+      "params": {
+        "W": 8,
+        "fraction": 0.001,
+        "rerank_m": 50
+      },
+      "recall": 0.8474,
+      "bytes_read": 1149325.176,
+      "dist_bytes": 1020786.048,
+      "cost": 1548069.726,
+      "latency_ms": 4.470517635345459
+    },
+    {
+      "name": "SQ8 (c8) + Rerank-50 (K=8192)",
+      "params": {
+        "W": 16,
+        "fraction": 0.002,
+        "rerank_m": 50
+      },
+      "recall": 0.892,
+      "bytes_read": 1597235.736,
+      "dist_bytes": 1442348.928,
+      "cost": 2160653.286,
+      "latency_ms": 5.0706048011779785
+    },
+    {
+      "name": "SQ8 (c8) + Rerank-50 (K=8192)",
+      "params": {
+        "W": 33,
+        "fraction": 0.004,
+        "rerank_m": 50
+      },
+      "recall": 0.9292,
+      "bytes_read": 2518519.456,
+      "dist_bytes": 2309439.488,
+      "cost": 3420644.256,
+      "latency_ms": 7.420640468597412
+    },
+    {
+      "name": "SQ8 (c8) + Rerank-50 (K=8192)",
+      "params": {
+        "W": 66,
+        "fraction": 0.008,
+        "rerank_m": 50
+      },
+      "recall": 0.9554,
+      "bytes_read": 4249476.728,
+      "dist_bytes": 3938575.744,
+      "cost": 5787982.878,
+      "latency_ms": 12.746621131896973
+    },
+    {
+      "name": "SQ8 (c8) + Rerank-50 (K=8192)",
+      "params": {
+        "W": 98,
+        "fraction": 0.012,
+        "rerank_m": 50
+      },
+      "recall": 0.9665999999999999,
+      "bytes_read": 5896356.488,
+      "dist_bytes": 5488580.224,
+      "cost": 8040333.138,
+      "latency_ms": 27.429219245910645
+    },
+    {
+      "name": "SQ8 (c8) + Rerank-50 (K=8192)",
+      "params": {
+        "W": 131,
+        "fraction": 0.016,
+        "rerank_m": 50
+      },
+      "recall": 0.9744,
+      "bytes_read": 7590044.32,
+      "dist_bytes": 7082639.36,
+      "cost": 10356700.32,
+      "latency_ms": 49.09581232070923
+    },
+    {
+      "name": "SQ8 (c8) + Rerank-50 (K=8192)",
+      "params": {
+        "W": 205,
+        "fraction": 0.025,
+        "rerank_m": 50
+      },
+      "recall": 0.9828,
+      "bytes_read": 11355694.056,
+      "dist_bytes": 10626780.288,
+      "cost": 15506780.106,
+      "latency_ms": 52.32425832748413
+    },
+    {
+      "name": "SQ8 (c8) + Rerank-50 (K=8192)",
+      "params": {
+        "W": 328,
+        "fraction": 0.04,
+        "rerank_m": 50
+      },
+      "recall": 0.9878000000000001,
+      "bytes_read": 17524049.536,
+      "dist_bytes": 16432291.328,
+      "cost": 23942913.336,
+      "latency_ms": 60.003138065338135
+    },
+    {
+      "name": "SQ8 (c8) + Rerank-50 (K=8192)",
+      "params": {
+        "W": 492,
+        "fraction": 0.06,
+        "rerank_m": 50
+      },
+      "recall": 0.9917999999999999,
+      "bytes_read": 25598297.184,
+      "dist_bytes": 24031583.232,
+      "cost": 34985634.384,
+      "latency_ms": 80.19879627227783
+    }
+  ],
+  "SQ8_c8_Rerank50_K16384": [
+    {
+      "name": "SQ8 (c8) (K=16384) + Rerank-50",
+      "params": {
+        "W": 16,
+        "fraction": 0.001,
+        "rerank_m": 50
+      },
+      "recall": 0.9114000000000001,
+      "bytes_read": 3421518.568,
+      "dist_bytes": 3097640.064,
+      "cost": 4631534.218,
+      "latency_ms": 34.18324899673462
+    },
+    {
+      "name": "SQ8 (c8) (K=16384) + Rerank-50",
+      "params": {
+        "W": 33,
+        "fraction": 0.002,
+        "rerank_m": 50
+      },
+      "recall": 0.9418,
+      "bytes_read": 5396116.984,
+      "dist_bytes": 4956085.632,
+      "cost": 7332087.934,
+      "latency_ms": 17.959166526794434
+    },
+    {
+      "name": "SQ8 (c8) (K=16384) + Rerank-50",
+      "params": {
+        "W": 66,
+        "fraction": 0.004,
+        "rerank_m": 50
+      },
+      "recall": 0.9578,
+      "bytes_read": 9089593.016,
+      "dist_bytes": 8432298.368,
+      "cost": 12383459.566,
+      "latency_ms": 33.68213701248169
+    },
+    {
+      "name": "SQ8 (c8) (K=16384) + Rerank-50",
+      "params": {
+        "W": 131,
+        "fraction": 0.008,
+        "rerank_m": 50
+      },
+      "recall": 0.9736,
+      "bytes_read": 16132851.048,
+      "dist_bytes": 15061247.104,
+      "cost": 22016150.698,
+      "latency_ms": 62.1985559463501
+    },
+    {
+      "name": "SQ8 (c8) (K=16384) + Rerank-50",
+      "params": {
+        "W": 197,
+        "fraction": 0.012,
+        "rerank_m": 50
+      },
+      "recall": 0.9832000000000001,
+      "bytes_read": 23098899.84,
+      "dist_bytes": 21617528.32,
+      "cost": 31543246.84,
+      "latency_ms": 105.3436484336853
+    },
+    {
+      "name": "SQ8 (c8) (K=16384) + Rerank-50",
+      "params": {
+        "W": 262,
+        "fraction": 0.016,
+        "rerank_m": 50
+      },
+      "recall": 0.987,
+      "bytes_read": 29910571.768,
+      "dist_bytes": 28028513.664,
+      "cost": 40859209.918,
+      "latency_ms": 149.56281900405884
+    },
+    {
+      "name": "SQ8 (c8) (K=16384) + Rerank-50",
+      "params": {
+        "W": 410,
+        "fraction": 0.025,
+        "rerank_m": 50
+      },
+      "recall": 0.9935999999999999,
+      "bytes_read": 45140033.736,
+      "dist_bytes": 42362124.928,
+      "cost": 61687738.786,
+      "latency_ms": 207.09113693237305
+    },
+    {
+      "name": "SQ8 (c8) (K=16384) + Rerank-50",
+      "params": {
+        "W": 655,
+        "fraction": 0.04,
+        "rerank_m": 50
+      },
+      "recall": 0.9957999999999999,
+      "bytes_read": 70008810.816,
+      "dist_bytes": 65768032.768,
+      "cost": 95699448.616,
+      "latency_ms": 269.2105164527893
+    },
+    {
+      "name": "SQ8 (c8) (K=16384) + Rerank-50",
+      "params": {
+        "W": 983,
+        "fraction": 0.06,
+        "rerank_m": 50
+      },
+      "recall": 0.997,
+      "bytes_read": 102512921.112,
+      "dist_bytes": 96360136.576,
+      "cost": 140153599.462,
+      "latency_ms": 393.27811908721924
+    }
+  ],
+  "SQ8_Multi_Rerank50_K8192": [
+    {
+      "name": "SQ8 Multi (c8) (K=8192) + Rerank-50",
+      "params": {
+        "W": 8,
+        "fraction": 0.001,
+        "rerank_m": 50
+      },
+      "recall": 0.8592000000000001,
+      "bytes_read": 1227419.096,
+      "dist_bytes": 1078322.56,
+      "cost": 1648638.846,
+      "latency_ms": 4.594842433929443
+    },
+    {
+      "name": "SQ8 Multi (c8) (K=8192) + Rerank-50",
+      "params": {
+        "W": 16,
+        "fraction": 0.002,
+        "rerank_m": 50
+      },
+      "recall": 0.9022,
+      "bytes_read": 1750716.904,
+      "dist_bytes": 1552486.656,
+      "cost": 2357157.004,
+      "latency_ms": 7.557915687561035
+    },
+    {
+      "name": "SQ8 Multi (c8) (K=8192) + Rerank-50",
+      "params": {
+        "W": 33,
+        "fraction": 0.004,
+        "rerank_m": 50
+      },
+      "recall": 0.9374,
+      "bytes_read": 2826906.392,
+      "dist_bytes": 2527179.136,
+      "cost": 3814085.742,
+      "latency_ms": 10.65073299407959
+    },
+    {
+      "name": "SQ8 Multi (c8) (K=8192) + Rerank-50",
+      "params": {
+        "W": 66,
+        "fraction": 0.008,
+        "rerank_m": 50
+      },
+      "recall": 0.9605999999999999,
+      "bytes_read": 4849221.36,
+      "dist_bytes": 4349737.856,
+      "cost": 6548337.71,
+      "latency_ms": 21.619625568389893
+    },
+    {
+      "name": "SQ8 Multi (c8) (K=8192) + Rerank-50",
+      "params": {
+        "W": 98,
+        "fraction": 0.012,
+        "rerank_m": 50
+      },
+      "recall": 0.9712000000000001,
+      "bytes_read": 6771999.968,
+      "dist_bytes": 6073065.856,
+      "cost": 9144291.318,
+      "latency_ms": 57.33051776885986
+    },
+    {
+      "name": "SQ8 Multi (c8) (K=8192) + Rerank-50",
+      "params": {
+        "W": 131,
+        "fraction": 0.016,
+        "rerank_m": 50
+      },
+      "recall": 0.978,
+      "bytes_read": 8746032.488,
+      "dist_bytes": 7836390.656,
+      "cost": 11807122.588,
+      "latency_ms": 36.308382987976074
+    },
+    {
+      "name": "SQ8 Multi (c8) (K=8192) + Rerank-50",
+      "params": {
+        "W": 205,
+        "fraction": 0.025,
+        "rerank_m": 50
+      },
+      "recall": 0.9843999999999999,
+      "bytes_read": 13126659.808,
+      "dist_bytes": 11729385.088,
+      "cost": 17708450.858,
+      "latency_ms": 69.10201358795166
+    },
+    {
+      "name": "SQ8 Multi (c8) (K=8192) + Rerank-50",
+      "params": {
+        "W": 328,
+        "fraction": 0.04,
+        "rerank_m": 50
+      },
+      "recall": 0.9886,
+      "bytes_read": 20288506.984,
+      "dist_bytes": 18050082.048,
+      "cost": 27339320.284,
+      "latency_ms": 100.26063585281372
+    },
+    {
+      "name": "SQ8 Multi (c8) (K=8192) + Rerank-50",
+      "params": {
+        "W": 492,
+        "fraction": 0.06,
+        "rerank_m": 50
+      },
+      "recall": 0.9924000000000001,
+      "bytes_read": 29625441.056,
+      "dist_bytes": 26230095.488,
+      "cost": 39871572.106,
+      "latency_ms": 145.53134107589722
+    }
+  ]
+}

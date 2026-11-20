@@ -54,7 +54,7 @@ def compute_ground_truth(chunk_size: int = 50_000) -> np.ndarray:
         chunk_end = min(chunk_start + chunk_size, num_records)
         n = chunk_end - chunk_start
         rows = np.memmap(DB_FILE, dtype=np.float32, mode="r", offset=chunk_start * ROW_BYTES, shape=(n, DIMENSION))
-        
+
         # dot products: (500, 64) x (64, n) -> (500, n)
         scores = np.dot(queries.astype(np.float64), rows.astype(np.float64).T)
         chunk_ids = np.arange(chunk_start, chunk_end, dtype=np.int64)
@@ -79,10 +79,16 @@ def compute_ground_truth(chunk_size: int = 50_000) -> np.ndarray:
 # ----------------------------------------------------------------------
 # 2. Fast GPU / PyTorch KMeans
 # ----------------------------------------------------------------------
-def run_kmeans_gpu(vectors: np.ndarray, num_clusters: int, num_iters: int = 15, batch_size: int = 50_000) -> np.ndarray:
+def run_kmeans_gpu(
+    vectors: np.ndarray,
+    num_clusters: int,
+    num_iters: int = 15,
+    batch_size: int = 50_000,
+) -> np.ndarray:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"[KMeans] Training {num_clusters} clusters on {len(vectors):,} vectors using {device}...")
-    
+    print(
+        f"[KMeans] Training {num_clusters} clusters on {len(vectors):,} vectors using {device}..."
+    )
     # Initialize centroids with random subset
     rng = np.random.default_rng(42)
     init_indices = rng.choice(len(vectors), size=num_clusters, replace=False)
@@ -92,7 +98,6 @@ def run_kmeans_gpu(vectors: np.ndarray, num_clusters: int, num_iters: int = 15, 
         t_it = time.time()
         cluster_sums = torch.zeros((num_clusters, DIMENSION), dtype=torch.float32, device=device)
         cluster_counts = torch.zeros(num_clusters, dtype=torch.float32, device=device)
-
         for b_start in range(0, len(vectors), batch_size):
             b_end = min(b_start + batch_size, len(vectors))
             batch = torch.tensor(vectors[b_start:b_end], dtype=torch.float32, device=device)
@@ -100,8 +105,8 @@ def run_kmeans_gpu(vectors: np.ndarray, num_clusters: int, num_iters: int = 15, 
             # sim: (batch_size, num_clusters)
             sim = torch.matmul(batch, centroids.T)
             assigned = torch.argmax(sim, dim=1)
-
             # Accumulate
+            del sim
             cluster_sums.index_add_(0, assigned, batch)
             counts = torch.bincount(assigned, minlength=num_clusters).float()
             cluster_counts += counts
@@ -140,16 +145,24 @@ def build_1level_index(K: int = 2048, sample_size: int = 200_000, output_file: s
     # Assign all 5M vectors to closest centroid in batches
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     c_tensor = torch.tensor(centroids, dtype=torch.float32, device=device)
-    
+
     print("[1-Level] Assigning vectors to clusters...")
     assignments = []
     batch_size = 50_000
     for b_start in range(0, num_records, batch_size):
         b_end = min(b_start + batch_size, num_records)
-        batch = np.memmap(DB_FILE, dtype=np.float32, mode="r", offset=b_start * ROW_BYTES, shape=(b_end - b_start, DIMENSION))
+        batch = np.memmap(
+            DB_FILE,
+            dtype=np.float32,
+            mode="r",
+            offset=b_start * ROW_BYTES,
+            shape=(b_end - b_start, DIMENSION),
+        )
         batch_t = torch.tensor(batch, dtype=torch.float32, device=device)
         sim = torch.matmul(batch_t, c_tensor.T)
         assigned = torch.argmax(sim, dim=1).cpu().numpy()
+        del sim
+        del batch_t
         assignments.append(assigned)
     assignments = np.concatenate(assignments)
 
@@ -171,7 +184,7 @@ def build_1level_index(K: int = 2048, sample_size: int = 200_000, output_file: s
     #     vectors: count * 64 * float32
     print(f"[1-Level] Writing index to {output_file}...")
     db_mm = np.memmap(DB_FILE, dtype=np.float32, mode="r", shape=(num_records, DIMENSION))
-    
+
     header_size = 4 + (K * DIMENSION * 4) + (K * 8) + (K * 4)
     current_offset = header_size
 
@@ -580,7 +593,12 @@ def evaluate_method(evaluator, params_list, name: str, ground_truth: np.ndarray)
 def sweep_k_values(K_list: List[int] = [2048, 4096, 8192]):
     gt = compute_ground_truth()
     fractions = [0.001, 0.002, 0.004, 0.008, 0.012, 0.016, 0.025, 0.040, 0.060]
-    all_k_results = {}
+    out_file = os.path.join(DATA_DIR, "results_k_sweep.json")
+    if os.path.exists(out_file):
+        with open(out_file, "r") as f:
+            all_k_results = json.load(f)
+    else:
+        all_k_results = {}
 
     for K in K_list:
         print(f"\n=======================================================")

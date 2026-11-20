@@ -1,0 +1,466 @@
+{
+  "K_2048": [
+    {
+      "name": "1-Level IVF (K=2048)",
+      "params": {
+        "W": 1,
+        "fraction": 0.0005
+      },
+      "recall": 0.5958,
+      "bytes_read": 1446800.88,
+      "dist_bytes": 1408406.528,
+      "cost": 1996959.68,
+      "latency_ms": 1.34
+    },
+    {
+      "name": "1-Level IVF (K=2048)",
+      "params": {
+        "W": 2,
+        "fraction": 0.001
+      },
+      "recall": 0.718,
+      "bytes_read": 2314187.92,
+      "dist_bytes": 2262449.152,
+      "cost": 3197957.12,
+      "latency_ms": 4.98
+    },
+    {
+      "name": "1-Level IVF (K=2048)",
+      "params": {
+        "W": 4,
+        "fraction": 0.002
+      },
+      "recall": 0.818,
+      "bytes_read": 3958564.68,
+      "dist_bytes": 3881527.808,
+      "cost": 5474786.48,
+      "latency_ms": 6.62
+    },
+    {
+      "name": "1-Level IVF (K=2048)",
+      "params": {
+        "W": 8,
+        "fraction": 0.004
+      },
+      "recall": 0.8742,
+      "bytes_read": 7135458.4,
+      "dist_bytes": 7009546.24,
+      "cost": 9873562.4,
+      "latency_ms": 11.97
+    },
+    {
+      "name": "1-Level IVF (K=2048)",
+      "params": {
+        "W": 16,
+        "fraction": 0.008
+      },
+      "recall": 0.9124,
+      "bytes_read": 13426362.76,
+      "dist_bytes": 13203667.456,
+      "cost": 18584045.36,
+      "latency_ms": 20.86
+    },
+    {
+      "name": "1-Level IVF (K=2048)",
+      "params": {
+        "W": 24,
+        "fraction": 0.012
+      },
+      "recall": 0.931,
+      "bytes_read": 19708381.36,
+      "dist_bytes": 19389039.616,
+      "cost": 27282224.96,
+      "latency_ms": 30.11
+    },
+    {
+      "name": "1-Level IVF (K=2048)",
+      "params": {
+        "W": 32,
+        "fraction": 0.016
+      },
+      "recall": 0.9432,
+      "bytes_read": 25899549.2,
+      "dist_bytes": 25484958.72,
+      "cost": 35854611.2,
+      "latency_ms": 42.2
+    },
+    {
+      "name": "1-Level IVF (K=2048)",
+      "params": {
+        "W": 48,
+        "fraction": 0.023
+      },
+      "recall": 0.9582,
+      "bytes_read": 38418752.52,
+      "dist_bytes": 37811558.912,
+      "cost": 53188892.72,
+      "latency_ms": 66.06
+    },
+    {
+      "name": "1-Level IVF (K=2048)",
+      "params": {
+        "W": 64,
+        "fraction": 0.031
+      },
+      "recall": 0.9672,
+      "bytes_read": 50778856.64,
+      "dist_bytes": 49981507.584,
+      "cost": 70302883.04,
+      "latency_ms": 74.42
+    },
+    {
+      "name": "1-Level IVF (K=2048)",
+      "params": {
+        "W": 96,
+        "fraction": 0.047
+      },
+      "recall": 0.9798,
+      "bytes_read": 75208317.8,
+      "dist_bytes": 74035130.88,
+      "cost": 104128290.8,
+      "latency_ms": 110.4
+    },
+    {
+      "name": "1-Level IVF (K=2048)",
+      "params": {
+        "W": 128,
+        "fraction": 0.062
+      },
+      "recall": 0.9876,
+      "bytes_read": 99405879.76,
+      "dist_bytes": 97860422.656,
+      "cost": 137632607.36,
+      "latency_ms": 155.98
+    }
+  ],
+  "K_8192": [
+    {
+      "name": "1-Level IVF (K=8192)",
+      "params": {
+        "W": 8,
+        "fraction": 0.001
+      },
+      "recall": 0.8484,
+      "bytes_read": 4165881.44,
+      "dist_bytes": 4037259.264,
+      "cost": 5742935.84,
+      "latency_ms": 5.091763496398926
+    },
+    {
+      "name": "1-Level IVF (K=8192)",
+      "params": {
+        "W": 16,
+        "fraction": 0.002
+      },
+      "recall": 0.8906000000000001,
+      "bytes_read": 5879215.92,
+      "dist_bytes": 5724234.752,
+      "cost": 8115245.12,
+      "latency_ms": 7.2115654945373535
+    },
+    {
+      "name": "1-Level IVF (K=8192)",
+      "params": {
+        "W": 33,
+        "fraction": 0.004
+      },
+      "recall": 0.9298,
+      "bytes_read": 9388111.44,
+      "dist_bytes": 9179147.264,
+      "cost": 12973715.84,
+      "latency_ms": 12.224668502807617
+    },
+    {
+      "name": "1-Level IVF (K=8192)",
+      "params": {
+        "W": 66,
+        "fraction": 0.008
+      },
+      "recall": 0.9546,
+      "bytes_read": 16011467.92,
+      "dist_bytes": 15700605.952,
+      "cost": 22144517.12,
+      "latency_ms": 29.33735179901123
+    },
+    {
+      "name": "1-Level IVF (K=8192)",
+      "params": {
+        "W": 98,
+        "fraction": 0.012
+      },
+      "recall": 0.9655999999999999,
+      "bytes_read": 22303698.8,
+      "dist_bytes": 21896033.28,
+      "cost": 30856836.8,
+      "latency_ms": 63.05166292190552
+    },
+    {
+      "name": "1-Level IVF (K=8192)",
+      "params": {
+        "W": 131,
+        "fraction": 0.016
+      },
+      "recall": 0.9746,
+      "bytes_read": 28769581.6,
+      "dist_bytes": 28262440.96,
+      "cost": 39809597.6,
+      "latency_ms": 71.6276626586914
+    },
+    {
+      "name": "1-Level IVF (K=8192)",
+      "params": {
+        "W": 205,
+        "fraction": 0.025
+      },
+      "recall": 0.9828,
+      "bytes_read": 43141424.28,
+      "dist_bytes": 42413178.368,
+      "cost": 59709072.08,
+      "latency_ms": 138.63193035125732
+    },
+    {
+      "name": "1-Level IVF (K=8192)",
+      "params": {
+        "W": 328,
+        "fraction": 0.04
+      },
+      "recall": 0.9882000000000001,
+      "bytes_read": 66754551.48,
+      "dist_bytes": 65663026.688,
+      "cost": 92404171.28,
+      "latency_ms": 148.74011373519897
+    },
+    {
+      "name": "1-Level IVF (K=8192)",
+      "params": {
+        "W": 492,
+        "fraction": 0.06
+      },
+      "recall": 0.9917999999999999,
+      "bytes_read": 97645879.48,
+      "dist_bytes": 96079103.488,
+      "cost": 135176779.28,
+      "latency_ms": 277.29569578170776
+    }
+  ],
+  "K_4096": [
+    {
+      "name": "1-Level IVF (K=4096)",
+      "params": {
+        "W": 4,
+        "fraction": 0.001
+      },
+      "recall": 0.7944,
+      "bytes_read": 3001004.28,
+      "dist_bytes": 2922567.168,
+      "cost": 4142632.08,
+      "latency_ms": 3.5945992469787598
+    },
+    {
+      "name": "1-Level IVF (K=4096)",
+      "params": {
+        "W": 8,
+        "fraction": 0.002
+      },
+      "recall": 0.853,
+      "bytes_read": 4710917.16,
+      "dist_bytes": 4606173.696,
+      "cost": 6510203.76,
+      "latency_ms": 8.315527439117432
+    },
+    {
+      "name": "1-Level IVF (K=4096)",
+      "params": {
+        "W": 16,
+        "fraction": 0.004
+      },
+      "recall": 0.901,
+      "bytes_read": 7985953.08,
+      "dist_bytes": 7830824.448,
+      "cost": 11044868.88,
+      "latency_ms": 12.608781337738037
+    },
+    {
+      "name": "1-Level IVF (K=4096)",
+      "params": {
+        "W": 33,
+        "fraction": 0.008
+      },
+      "recall": 0.9364000000000001,
+      "bytes_read": 14893707.96,
+      "dist_bytes": 14632306.176,
+      "cost": 20609452.56,
+      "latency_ms": 42.129894733428955
+    },
+    {
+      "name": "1-Level IVF (K=4096)",
+      "params": {
+        "W": 49,
+        "fraction": 0.012
+      },
+      "recall": 0.9518,
+      "bytes_read": 21298655.6,
+      "dist_bytes": 20938716.16,
+      "cost": 29477841.6,
+      "latency_ms": 38.6477484703064
+    },
+    {
+      "name": "1-Level IVF (K=4096)",
+      "params": {
+        "W": 66,
+        "fraction": 0.016
+      },
+      "recall": 0.9622,
+      "bytes_read": 28114326.8,
+      "dist_bytes": 27649530.88,
+      "cost": 38914924.8,
+      "latency_ms": 53.20233392715454
+    },
+    {
+      "name": "1-Level IVF (K=4096)",
+      "params": {
+        "W": 102,
+        "fraction": 0.025
+      },
+      "recall": 0.9728,
+      "bytes_read": 42281511.0,
+      "dist_bytes": 41598758.4,
+      "cost": 58531026.0,
+      "latency_ms": 78.9350996017456
+    },
+    {
+      "name": "1-Level IVF (K=4096)",
+      "params": {
+        "W": 164,
+        "fraction": 0.04
+      },
+      "recall": 0.9784,
+      "bytes_read": 66607796.88,
+      "dist_bytes": 65550793.728,
+      "cost": 92213575.68,
+      "latency_ms": 108.51905488967896
+    },
+    {
+      "name": "1-Level IVF (K=4096)",
+      "params": {
+        "W": 246,
+        "fraction": 0.06
+      },
+      "recall": 0.9865999999999999,
+      "bytes_read": 98258376.36,
+      "dist_bytes": 96714441.216,
+      "cost": 136037454.96,
+      "latency_ms": 153.63732862472534
+    }
+  ],
+  "K_16384": [
+    {
+      "name": "1-Level IVF (K=16384)",
+      "params": {
+        "W": 16,
+        "fraction": 0.001
+      },
+      "recall": 0.8776,
+      "bytes_read": 6423231.48,
+      "dist_bytes": 6195353.088,
+      "cost": 8843291.28,
+      "latency_ms": 7.6841020584106445
+    },
+    {
+      "name": "1-Level IVF (K=16384)",
+      "params": {
+        "W": 33,
+        "fraction": 0.002
+      },
+      "recall": 0.91,
+      "bytes_read": 8290596.72,
+      "dist_bytes": 8033989.632,
+      "cost": 11428873.92,
+      "latency_ms": 7.593925476074219
+    },
+    {
+      "name": "1-Level IVF (K=16384)",
+      "params": {
+        "W": 66,
+        "fraction": 0.004
+      },
+      "recall": 0.9378,
+      "bytes_read": 11721058.56,
+      "dist_bytes": 11411675.136,
+      "cost": 16178744.16,
+      "latency_ms": 17.885178565979004
+    },
+    {
+      "name": "1-Level IVF (K=16384)",
+      "params": {
+        "W": 131,
+        "fraction": 0.008
+      },
+      "recall": 0.9616,
+      "bytes_read": 18300933.68,
+      "dist_bytes": 17890321.408,
+      "cost": 25289340.48,
+      "latency_ms": 50.44797468185425
+    },
+    {
+      "name": "1-Level IVF (K=16384)",
+      "params": {
+        "W": 197,
+        "fraction": 0.012
+      },
+      "recall": 0.9714,
+      "bytes_read": 24851974.8,
+      "dist_bytes": 24340577.28,
+      "cost": 34360012.8,
+      "latency_ms": 73.5338249206543
+    },
+    {
+      "name": "1-Level IVF (K=16384)",
+      "params": {
+        "W": 262,
+        "fraction": 0.016
+      },
+      "recall": 0.9782000000000001,
+      "bytes_read": 31217557.92,
+      "dist_bytes": 30608228.352,
+      "cost": 43173897.12,
+      "latency_ms": 62.31165933609009
+    },
+    {
+      "name": "1-Level IVF (K=16384)",
+      "params": {
+        "W": 410,
+        "fraction": 0.025
+      },
+      "recall": 0.9856,
+      "bytes_read": 45499438.52,
+      "dist_bytes": 44670387.712,
+      "cost": 62948808.72,
+      "latency_ms": 74.90916919708252
+    },
+    {
+      "name": "1-Level IVF (K=16384)",
+      "params": {
+        "W": 655,
+        "fraction": 0.04
+      },
+      "recall": 0.9912000000000001,
+      "bytes_read": 68626090.12,
+      "dist_bytes": 67441244.672,
+      "cost": 94970326.32,
+      "latency_ms": 128.17920112609863
+    },
+    {
+      "name": "1-Level IVF (K=16384)",
+      "params": {
+        "W": 983,
+        "fraction": 0.06
+      },
+      "recall": 0.9934000000000001,
+      "bytes_read": 99258049.92,
+      "dist_bytes": 97601943.552,
+      "cost": 137383809.12,
+      "latency_ms": 167.6082468032837
+    }
+  ]
+}
