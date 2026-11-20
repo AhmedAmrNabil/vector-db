@@ -90,7 +90,8 @@ remaining 0.03%.
 
 ## 3. Comparison with the offline simulation
 
-The simulation (`index_benchmarks/13_int8_top.py`, `14_int8_final_tables.py`) reported
+The offline simulation (`index_benchmarks/13_int8_top.py` and `14_int8_final_tables.py`,
+removed from the tree; see commit `8dac02f`) reported
 61.24 / 61.36 / 60.93 / 61.28 for the same knobs. Its cost also charges 4 bytes of
 computation for every norm a comparison uses (the 256 top norms, every scored centre's norm
 and every re-checked centre's norm). `retrieve_one` does not count norms. Adding that charge
@@ -128,7 +129,7 @@ mean 55 ms, max 111 ms). Every query is far below the 3 s limit.
 
 ## 6. Honesty checks
 
-- `python -m unittest discover -s tests`: 30 tests pass. They check the counters against
+- `python -m unittest discover -s tests`: 20 tests pass. They check the counters against
   values worked out by hand, that `__init__` stores only simple values and the module holds
   no arrays, that a query fails when the index folder is moved away, that repeated queries
   give the same counters, that results equal brute force when everything is opened, that the

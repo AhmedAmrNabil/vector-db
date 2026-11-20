@@ -1,65 +1,44 @@
 """
 vec_db.py -- two-level IVF index with spilled lists and 4-bit PQ codes.
 
-The index (written by _build_index):
-  * K inverted lists around k-means centres (K = 16,384 on 20M rows). Every row is
-    stored in the list of its nearest centre and, when the RAIR rule says so, in
-    one second list as well (spilling).
-  * Every list entry is a row id plus a 16-byte anisotropic PQ code of its residual
+Index (written by _build_index):
+  * K inverted lists around k-means centres (K = 16,384 on 20M rows). Every row is in
+    the list of its nearest centre and, when the RAIR rule says so, in one second list.
+  * A list entry is a row id plus a 16-byte anisotropic PQ code of its residual
     (row - list centre): 32 sub-vectors of 2 dimensions, 4 bits each.
-  * Routing has two levels. T = 256 top centres (k-means over the K centres) are
-    stored with one byte per dimension and compared at 64 bytes each. Every centre
-    belongs to the branch of its nearest top centre. The centres of the closest
-    branches are scored from their own 16-byte PQ codes, and the best of them are
-    re-checked in float32 (RECHECK_PER_LIST per list opened).
-  * Centres, and therefore lists, are stored in branch order, so a branch is one
-    contiguous block of centre rows and list c is the slice
-    list_offsets[c] .. list_offsets[c+1] of list_codes and list_ids.
-  * The best R entries by code score are re-ranked exactly on the raw rows.
+  * Routing: T = 256 top centres (k-means over the K centres), stored with one byte
+    per dimension. Each centre belongs to the branch of its nearest top centre.
+    Centres, and therefore lists, are stored in branch order, so a branch is one
+    contiguous block of centre rows.
 
-Index files, in <database_file_path>.index/ unless index_file_path is given:
+Files, in <database_file_path>.index/ unless index_file_path is given:
     meta             int64   (5,)        T, K, M, KSUB, E (number of entries)
-    top_centres      uint8   (T, 64)     round((t - lo) / step), 0..255
+    top_centres      uint8   (T, 64)     round((t - lo) / step)
     top_scale        float32 (2, 64)     lo and step of each dimension
     top_norms        float32 (T,)        ||t||^2 of the exact top centres
-    branch_offsets   int64   (T+1,)      branch b = centre rows [b_off[b], b_off[b+1])
+    branch_offsets   int64   (T+1,)      branch b = centre rows [off[b], off[b+1])
     centres          float32 (K, 64)     exact centres, in branch order
-    centre_codes     uint8   (K, M/2)    4-bit PQ codes of the centres, same order
-    centre_norms     float32 (K,)        ||c||^2, same order
-    centre_codebook  float32 (M, 16, 2)  PQ codebook of the centres
-    list_offsets     int64   (K+1,)      list c = entries [l_off[c], l_off[c+1])
-    list_codes       uint8   (E, M/2)    anisotropic PQ code of each entry's residual
+    centre_codes     uint8   (K, 16)     4-bit PQ codes of the centres
+    centre_norms     float32 (K,)        ||c||^2
+    centre_codebook  float32 (32, 16, 2) PQ codebook of the centres
+    list_offsets     int64   (K+1,)      list c = entries [off[c], off[c+1])
+    list_codes       uint8   (E, 16)     PQ code of each entry's residual
     list_ids         int32   (E,)        row id of each entry (a spilled row appears twice)
-    list_codebook    float32 (M, 16, 2)  PQ codebook of the residuals
+    list_codebook    float32 (32, 16, 2) PQ codebook of the residuals
 
-The knob (2nd parameter of retrieve_one), eps_pct >= 0:
-    lists whose centre is within (1 + eps_pct/100) * d1 of the query are opened
-    (squared distances, d1 = the closest centre), at most P_MAX lists, among the
-    centres of the B closest branches:
-        B = min(T, max(BRANCH_MIN, ceil(BRANCH_PER_KNOB * eps_pct)))
-        R = max(RERANK_MIN, ceil(RERANK_FRAC * entries scanned))
-
-One query (retrieve_one):
-    1. read meta, top_centres, top_scale, top_norms; distance to the T top centres
-       from the one-byte values: 1 + ||t||^2 - 2 (u . (q * step) + q . lo)
-    2. for the B closest branches read their branch_offsets pairs, then their blocks
-       of centre_codes and centre_norms; read centre_codebook; approximate distance
-       of every centre in those branches
-    3. open lists: to choose the i-th list, the first RECHECK_PER_LIST * i centres
-       (approximate order) are re-checked in float32, and the closest re-checked one
-       not yet opened is opened; stop at the first one farther than (1 + eps) * d1
-    4. read the opened lists' list_offsets pairs, read list_codebook, scan the codes
-       of the opened lists and keep the best R entries
-    5. read those entries' ids (a spilled row can appear twice: it is re-ranked once)
-    6. exact re-rank of the distinct rows on the raw database rows
+One query (retrieve_one, knob eps_pct):
+    1. score the T top centres; keep the B = max(BRANCH_MIN, ceil(3 * eps_pct)) closest
+    2. score every centre of those branches from its PQ code
+    3. open lists, best first, re-checking centres in float32 (RECHECK_PER_LIST per list
+       opened), while the centre is within (1 + eps_pct/100) * d1 of the query
+       (squared distances, d1 = the closest), at most P_MAX lists
+    4. score every entry of the opened lists from its code, keep the best R
+    5. read those entries' ids and re-rank the distinct rows exactly on the raw database
 
 Cost accounting. bytes_read: every read goes through _read, which adds the bytes it
-returned. dist_bytes, per comparison: top centre 64 B, centre code 16 B, re-checked
+returned. dist_bytes per comparison: top centre 64 B, centre code 16 B, re-checked
 centre 256 B, entry code 16 B, re-ranked row 256 B, and 4096 B for each of the two
 lookup tables (32 x 16 inner products of 2 float32 values with the query).
-
-No cache: __init__ stores only two strings; retrieve_one rereads every file it needs
-on every call, and its counters live in a _Counters object created by that call.
 """
 
 import math
@@ -80,8 +59,10 @@ KMEANS_SAMPLE = 2_000_000     # rows the centres are trained on
 KMEANS_ITERS = 20
 RAIR_LAMBDA = 0.5
 RAIR_CANDIDATES = 10          # nearest centres considered for the second list
-PQ_M = 32                     # sub-vectors per code (2 dimensions each)
+PQ_M = 32                     # sub-vectors per code
 PQ_KSUB = 16                  # 4-bit codes: two sub-vectors per byte
+PQ_DS = DIMENSION // PQ_M     # dimensions per sub-vector
+CODE_BYTES = PQ_M // 2
 LIST_CB_SAMPLE = 200_000      # residuals the list codebook is trained on
 LIST_CB_ITERS = 15
 CENTRE_CB_ITERS = 25
@@ -103,19 +84,14 @@ ADC_CHUNK = 65_536            # entry codes scored per read (bounds memory)
 
 class _Counters:
     """Counters of one retrieve_one call. Created inside the call, never stored on self."""
-    __slots__ = ("bytes_read", "dist_bytes")
 
     def __init__(self):
         self.bytes_read = 0
         self.dist_bytes = 0
 
 
-def default_num_lists(n_rows: int) -> int:
-    """Number of lists K: a power of two near n_rows / ROWS_PER_LIST, at most MAX_LISTS.
-    The VECDB_K environment variable overrides it at build time (tests)."""
-    env = os.environ.get("VECDB_K")
-    if env:
-        return int(env)
+def num_lists(n_rows: int) -> int:
+    """K: a power of two near n_rows / ROWS_PER_LIST, at most MAX_LISTS."""
     k = 2 ** int(round(np.log2(max(1.0, n_rows / ROWS_PER_LIST))))
     return int(max(1, min(MAX_LISTS, k, n_rows)))
 
@@ -165,37 +141,34 @@ def _kmeans_small(X, k, iters, seed=0):
 
 
 def _pq_codebook(X, iters, first_seed):
-    """(M, KSUB, ds) codebook: one k-means per sub-vector of X."""
-    ds = DIMENSION // PQ_M
-    return np.stack([_kmeans_small(X[:, j * ds:(j + 1) * ds], PQ_KSUB, iters, seed=first_seed + j)
+    """(M, KSUB, DS) codebook: one k-means per sub-vector of X."""
+    return np.stack([_kmeans_small(X[:, j * PQ_DS:(j + 1) * PQ_DS], PQ_KSUB, iters, seed=first_seed + j)
                      for j in range(PQ_M)]).astype(np.float32)
 
 
 def _nearest_codes(X, cb):
     """(n, M) index of the nearest codeword of every sub-vector of X."""
-    ds = DIMENSION // PQ_M
-    return np.stack([np.argmin((cb[j] ** 2).sum(1)[None] - 2 * X[:, j * ds:(j + 1) * ds] @ cb[j].T, 1)
+    return np.stack([np.argmin((cb[j] ** 2).sum(1)[None] - 2 * X[:, j * PQ_DS:(j + 1) * PQ_DS] @ cb[j].T, 1)
                      for j in range(PQ_M)], 1)
 
 
-def _parallel(fn, ranges):
-    """fn(a, b) for every range, on BUILD_THREADS threads with single-threaded BLAS."""
+def _parallel(fn, n, step):
+    """fn(a, b) over [0, n) in slices of `step`, on BUILD_THREADS threads with
+    single-threaded BLAS. Every slice is independent, so the result does not depend
+    on the number of threads."""
     from threadpoolctl import threadpool_limits     # build only; retrieval does not need it
+    ranges = [(s, min(n, s + step)) for s in range(0, n, step)]
     with threadpool_limits(1), ThreadPoolExecutor(BUILD_THREADS) as ex:
-        return list(ex.map(lambda r: fn(*r), ranges))
-
-
-def _ranges(n, step):
-    return [(s, min(n, s + step)) for s in range(0, n, step)]
+        list(ex.map(lambda r: fn(*r), ranges))
 
 
 def _nearest_chunked(X, cent, cent_norms):
-    """Index of the nearest centre of every row of X (1024 rows per task)."""
+    """Index of the nearest centre of every row of X."""
     out = np.empty(len(X), np.int64)
 
     def work(a, b):
         out[a:b] = np.argmin(cent_norms[None] - 2 * X[a:b] @ cent.T, 1)
-    _parallel(work, _ranges(len(X), 1024))
+    _parallel(work, len(X), 1024)
     return out
 
 
@@ -223,23 +196,22 @@ def _assign_rair(db, n, centres):
     """Own list (nearest centre) and RAIR second list of every row (-1: none).
     Among the RAIR_CANDIDATES nearest centres pick argmin ||r'||^2 + lambda * r.r'
     (r = c1 - x, r' = c' - x); when the own centre wins, the row is not spilled."""
-    k = len(centres)
     cn = (centres * centres).sum(1)
-    nc = min(RAIR_CANDIDATES, k)
+    nc = min(RAIR_CANDIDATES, len(centres))
     own = np.empty(n, np.int32)
     second = np.empty(n, np.int32)
 
     def work(a, b):
         x = np.asarray(db[a:b])
         dist = cn[None] - 2 * (x @ centres.T)
-        p = np.argpartition(dist, nc - 1, 1)[:, :nc] if nc < k else np.tile(np.arange(k), (len(x), 1))
+        p = np.argpartition(dist, nc - 1, 1)[:, :nc]
         p = np.take_along_axis(p, np.argsort(np.take_along_axis(dist, p, 1), 1), 1)
         R = centres[p] - x[:, None, :]
         loss = (R * R).sum(2) + RAIR_LAMBDA * np.einsum("nd,nkd->nk", R[:, 0], R)
         w = np.argmin(loss, 1)
         own[a:b] = p[:, 0]
         second[a:b] = np.where(w == 0, -1, p[np.arange(len(x)), w])
-    _parallel(work, _ranges(n, 512))
+    _parallel(work, n, 512)
     return own, second
 
 
@@ -247,8 +219,7 @@ def _encode_aniso(db, centres, e_id, e_list, cb):
     """Packed codes of the entries' residuals. Start from the nearest codewords, then
     ANISO_PASSES passes re-pick each sub-code to minimise
     ||e||^2 + (eta - 1) <e, x>^2 (the error along the row counts eta times)."""
-    ds = DIMENSION // PQ_M
-    out = np.empty((len(e_id), PQ_M // 2), np.uint8)
+    out = np.empty((len(e_id), CODE_BYTES), np.uint8)
 
     def work(a, b):
         ids = e_id[a:b]
@@ -260,7 +231,7 @@ def _encode_aniso(db, centres, e_id, e_list, cb):
         e = r - np.concatenate([cb[m][codes[:, m]] for m in range(PQ_M)], 1)
         for _ in range(ANISO_PASSES):
             for m in range(PQ_M):
-                sl = slice(m * ds, (m + 1) * ds)
+                sl = slice(m * PQ_DS, (m + 1) * PQ_DS)
                 par0 = (e * x).sum(1) - (e[:, sl] * x[:, sl]).sum(1)
                 n0 = (e * e).sum(1) - (e[:, sl] ** 2).sum(1)
                 ek = r[:, None, sl] - cb[m][None]
@@ -269,7 +240,7 @@ def _encode_aniso(db, centres, e_id, e_list, cb):
                 codes[:, m] = kk
                 e[:, sl] = ek[np.arange(len(kk)), kk]
         out[a:b] = _pack4(codes)
-    _parallel(work, _ranges(len(e_id), 50_000))
+    _parallel(work, len(e_id), 50_000)
     return out
 
 
@@ -385,7 +356,7 @@ class VecDB:
     # ------------------------------------------------------------------
     def _build_index(self):
         n = self._get_num_records()
-        k = default_num_lists(n)
+        k = num_lists(n)
         db = np.memmap(self.db_path, dtype=np.float32, mode="r", shape=(n, DIMENSION))
         os.makedirs(self.index_path, exist_ok=True)
 
@@ -428,7 +399,7 @@ class VecDB:
         bytes returned to ctr.bytes_read.
             rows = None           -> the whole file
             rows = (start, stop)  -> one contiguous range
-            rows = int array      -> a gather of those rows (one seek per row)
+            rows = int array      -> a gather of those rows
         """
         itemsize = np.dtype(dtype).itemsize
         n_rows = os.path.getsize(path) // (itemsize * row_len)
@@ -446,17 +417,17 @@ class VecDB:
     # ------------------------------------------------------------------
     # Retrieval
     # ------------------------------------------------------------------
-    def _query_table(self, ctr, name, q, m, ksub):
+    def _query_table(self, ctr, name, q):
         """Reads a PQ codebook and returns the byte table of q against it
-        (m * ksub inner products of ds float32 values: 4096 bytes compared)."""
-        ds = DIMENSION // m
-        codebook = self._read(ctr, self._file(name), np.float32, ksub * ds).reshape(m, ksub, ds)
-        ctr.dist_bytes += m * ksub * ds * FLOAT32_ELEMENT_SIZE
-        return _byte_table(np.einsum("mkd,md->mk", codebook.astype(np.float64), q.reshape(m, ds)))
+        (M * KSUB inner products of DS float32 values: 4096 bytes compared)."""
+        codebook = self._read(ctr, self._file(name), np.float32, PQ_KSUB * PQ_DS).reshape(PQ_M, PQ_KSUB, PQ_DS)
+        ctr.dist_bytes += PQ_M * PQ_KSUB * PQ_DS * FLOAT32_ELEMENT_SIZE
+        return _byte_table(np.einsum("mkd,md->mk", codebook.astype(np.float64), q.reshape(PQ_M, PQ_DS)))
 
-    def _route(self, ctr, q, knob, n_top, m, ksub):
+    def _route(self, ctr, q, knob, n_top):
         """Steps 1-3. Returns the opened lists (centre rows) and q . centre for each."""
-        # 1. distance to every top centre, from its one-byte values
+        # 1. distance to every top centre, from its one-byte values:
+        #    ||q - t||^2 = 1 + ||t||^2 - 2 (u . (q * step) + q . lo)
         top = self._read(ctr, self._file("top_centres"), np.uint8, DIMENSION)
         lo, step = self._read(ctr, self._file("top_scale"), np.float32, DIMENSION).astype(np.float64)
         top_norms = self._read(ctr, self._file("top_norms"), np.float32).ravel()
@@ -467,13 +438,13 @@ class VecDB:
         branches = np.argsort(top_dist, kind="stable")[:min(n_top, branch_count(knob))]
         bounds = self._read(ctr, self._file("branch_offsets"), np.int64, 1,
                             np.stack([branches, branches + 1], 1).ravel()).reshape(-1, 2)
-        table = self._query_table(ctr, "centre_codebook", q, m, ksub)
+        table = self._query_table(ctr, "centre_codebook", q)
         rows, approx, norms = [], [], []
         for start, stop in bounds:
             start, stop = int(start), int(stop)
-            codes = self._read(ctr, self._file("centre_codes"), np.uint8, m // 2, (start, stop))
+            codes = self._read(ctr, self._file("centre_codes"), np.uint8, CODE_BYTES, (start, stop))
             norm = self._read(ctr, self._file("centre_norms"), np.float32, 1, (start, stop)).ravel()
-            ctr.dist_bytes += (stop - start) * (m // 2)
+            ctr.dist_bytes += (stop - start) * CODE_BYTES
             rows.append(np.arange(start, stop, dtype=np.int64))
             approx.append(norm - 2 * _adc(table, codes))
             norms.append(norm)
@@ -483,7 +454,7 @@ class VecDB:
         # 3. open lists. Before choosing the i-th list, the first RECHECK_PER_LIST * i
         #    centres (approximate order) have been re-checked in float32; the closest
         #    re-checked one not yet opened is opened, unless it is farther than
-        #    (1 + eps) * d1 (d1 = the first one opened). At most P_MAX lists.
+        #    (1 + eps) * d1 (d1 = the first one opened).
         eps = knob / 100.0
         max_lists = min(P_MAX, len(rows))
         n_checkable = min(len(rows), RECHECK_PER_LIST * max_lists)
@@ -510,7 +481,7 @@ class VecDB:
         opened = np.array(opened, np.int64)
         return rows[opened], q_dot_c[opened]
 
-    def _scan(self, ctr, q, lists, q_dot_c, m, ksub):
+    def _scan(self, ctr, q, lists, q_dot_c):
         """Step 4. Scores every entry of the opened lists from its code,
         q . x = q . c + q . (x - c), and returns the positions of the best R."""
         bounds = self._read(ctr, self._file("list_offsets"), np.int64, 1,
@@ -519,7 +490,7 @@ class VecDB:
         if n == 0:
             return np.empty(0, np.int64)
         pool = min(n, rerank_count(n))
-        table = self._query_table(ctr, "list_codebook", q, m, ksub)
+        table = self._query_table(ctr, "list_codebook", q)
 
         def keep_best(score, pos):
             keep = np.argpartition(-score, pool - 1)[:pool]
@@ -530,8 +501,8 @@ class VecDB:
         for qc, (start, stop) in zip(q_dot_c, bounds):
             for a in range(int(start), int(stop), ADC_CHUNK):
                 b = min(int(stop), a + ADC_CHUNK)
-                codes = self._read(ctr, self._file("list_codes"), np.uint8, m // 2, (a, b))
-                ctr.dist_bytes += (b - a) * (m // 2)
+                codes = self._read(ctr, self._file("list_codes"), np.uint8, CODE_BYTES, (a, b))
+                ctr.dist_bytes += (b - a) * CODE_BYTES
                 best_score = np.concatenate([best_score, _adc(table, codes) + np.float32(qc)])
                 best_pos = np.concatenate([best_pos, np.arange(a, b, dtype=np.int64)])
                 if len(best_score) > 4 * pool:          # bound memory
@@ -556,18 +527,17 @@ class VecDB:
         q /= np.linalg.norm(q)
         knob = max(0, int(eps_pct))
         ctr = _Counters()
-        n_top, _, m, ksub, _ = (int(v) for v in self._read(ctr, self._file("meta"), np.int64).ravel())
+        n_top = int(self._read(ctr, self._file("meta"), np.int64)[0, 0])   # meta: T, K, M, KSUB, E
 
-        lists, q_dot_c = self._route(ctr, q, knob, n_top, m, ksub)    # steps 1-3
-        pos = self._scan(ctr, q, lists, q_dot_c, m, ksub)              # step 4
+        lists, q_dot_c = self._route(ctr, q, knob, n_top)    # steps 1-3
+        pos = self._scan(ctr, q, lists, q_dot_c)              # step 4
         if len(pos) == 0:
             return [], int(ctr.bytes_read), int(ctr.dist_bytes)
 
-        # 5. the entries' row ids; a spilled row kept twice is re-ranked once
+        # 5. the entries' ids (a spilled row kept twice is re-ranked once), then the
+        #    exact re-rank on the raw rows; the lower id wins ties
         ids = self._read(ctr, self._file("list_ids"), np.int32, 1, pos).ravel().astype(np.int64)
         cand = np.unique(ids)
-
-        # 6. exact re-rank on the raw rows; the lower id wins ties
         rows = self._read(ctr, self.db_path, np.float32, DIMENSION, cand)
         scores = rows.astype(np.float64) @ q
         ctr.dist_bytes += len(cand) * ROW_BYTES

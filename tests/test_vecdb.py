@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -19,33 +20,29 @@ from vec_db import VecDB  # noqa: E402
 D = 64
 
 
-def write_db(path, rows):
-    np.asarray(rows, dtype=np.float32).tofile(path)
-
-
 def unit(v):
     v = np.asarray(v, dtype=np.float64)
     return v / np.linalg.norm(v)
 
 
+def build(path, rows, k):
+    """Writes rows as a database and builds the index with exactly k lists."""
+    np.asarray(rows, dtype=np.float32).tofile(path)
+    with mock.patch.object(vec_db, "num_lists", lambda n: k):
+        return VecDB(path, new_db=True)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
         self.db_path = os.path.join(self.tmp, "db.dat")
-        self._old_k = os.environ.get("VECDB_K")
-
-    def tearDown(self):
-        shutil.rmtree(self.tmp)
-        if self._old_k is None:
-            os.environ.pop("VECDB_K", None)
-        else:
-            os.environ["VECDB_K"] = self._old_k
 
     def patch(self, **kw):
         for name, val in kw.items():
-            old = getattr(vec_db, name)
-            setattr(vec_db, name, val)
-            self.addCleanup(setattr, vec_db, name, old)
+            p = mock.patch.object(vec_db, name, val)
+            p.start()
+            self.addCleanup(p.stop)
 
 
 class TestRandomDB(Base):
@@ -53,12 +50,9 @@ class TestRandomDB(Base):
 
     def setUp(self):
         super().setUp()
-        rng = np.random.default_rng(0)
-        x = rng.normal(size=(3000, D))
+        x = np.random.default_rng(0).normal(size=(3000, D))
         self.x = x / np.linalg.norm(x, axis=1, keepdims=True)
-        write_db(self.db_path, self.x)
-        os.environ["VECDB_K"] = "16"
-        self.db = VecDB(self.db_path, new_db=True)
+        self.db = build(self.db_path, self.x, 16)
 
     def test_init_stores_only_simple_values(self):
         for obj in (VecDB(self.db_path, new_db=False), self.db):
@@ -123,6 +117,29 @@ class TestRandomDB(Base):
         st = query_stats(files)
         self.assertEqual((st["bytes_read"], st["dist_bytes"]), (b, d))
 
+    def test_lists_are_slices_in_centre_order(self):
+        """list c = entries list_offsets[c]..[c+1], c = centre row: every row is stored in
+        the list of its nearest centre (its own copy)."""
+        f = lambda n: os.path.join(self.db.index_path, n)
+        T, K, M, KSUB, E = (int(v) for v in np.fromfile(f("meta"), np.int64))
+        off = np.fromfile(f("list_offsets"), np.int64)
+        self.assertEqual((off[0], off[-1], len(off)), (0, E, K + 1))
+        C = np.fromfile(f("centres"), np.float32).reshape(K, D)
+        ids = np.fromfile(f("list_ids"), np.int32)
+        cl = np.repeat(np.arange(K), np.diff(off))
+        nearest = np.argmin((C * C).sum(1)[None] - 2 * self.x.astype(np.float32) @ C.T, 1)
+        stored = set(zip(ids.tolist(), cl.tolist()))
+        self.assertTrue(all((i, int(nearest[i])) in stored for i in range(len(self.x))))
+
+    def test_pool_is_R(self):
+        self.patch(RERANK_MIN=20, RERANK_FRAC=0.0)
+        with file_tally(self.db_path) as files:
+            self.db.retrieve_one(np.ones(D, np.float32), 200, 10)
+        st = query_stats(files)
+        self.assertGreater(st["scanned"], 20)
+        self.assertEqual(st["ids_read"], 20)
+        self.assertLessEqual(st["reranked"], 20)
+
 
 class TestCountersByHand(Base):
     """
@@ -152,9 +169,7 @@ class TestCountersByHand(Base):
         super().setUp()
         e = np.eye(D)
         rows = [unit((e[0] if i in (0, 3, 6) else e[1]) + 0.01 * (i + 1) * e[2 + i]) for i in range(8)]
-        write_db(self.db_path, rows)
-        os.environ["VECDB_K"] = "2"
-        self.db = VecDB(self.db_path, new_db=True)
+        self.db = build(self.db_path, rows, 2)
 
     def test_no_spill_in_this_example(self):
         ids = np.fromfile(os.path.join(self.db.index_path, "list_ids"), np.int32)
@@ -195,60 +210,23 @@ class TestCountersByHand(Base):
         self.assertEqual(a, b)
 
 
-class TestLayout(TestRandomDB):
+class TestSmallPieces(Base):
+    def test_lower_id_wins_ties(self):
+        e = np.eye(D)
+        db = build(self.db_path, [e[1], e[0], e[2], e[0], e[3], e[0]], 1)   # ids 1, 3, 5 tie
+        res, _, _ = db.retrieve_one(e[0].astype(np.float32), 0, 3)
+        self.assertEqual(res, [1, 3, 5])
+
     def test_top_rounding_error_is_at_most_half_a_step(self):
-        rng = np.random.default_rng(4)
-        top = rng.normal(size=(50, D)).astype(np.float32)
+        top = np.random.default_rng(4).normal(size=(50, D)).astype(np.float32)
         u, (lo, step) = vec_db.quantize_top(top)
         self.assertEqual(u.dtype, np.uint8)
         self.assertLessEqual(float(np.abs(u * step + lo - top).max()), float(step.max()) / 2 + 1e-6)
 
-    def test_lists_are_slices_in_centre_order(self):
-        """list c = entries list_offsets[c]..[c+1], c = centre row: every row is stored in
-        the list of its nearest centre (its own copy)."""
-        f = lambda n: os.path.join(self.db.index_path, n)
-        T, K, M, KSUB, E = (int(v) for v in np.fromfile(f("meta"), np.int64))
-        off = np.fromfile(f("list_offsets"), np.int64)
-        self.assertEqual((off[0], off[-1], len(off)), (0, E, K + 1))
-        C = np.fromfile(f("centres"), np.float32).reshape(K, D)
-        ids = np.fromfile(f("list_ids"), np.int32)
-        cl = np.repeat(np.arange(K), np.diff(off))
-        nearest = np.argmin((C * C).sum(1)[None] - 2 * self.x.astype(np.float32) @ C.T, 1)
-        stored = set(zip(ids.tolist(), cl.tolist()))
-        self.assertTrue(all((i, int(nearest[i])) in stored for i in range(len(self.x))))
-
-    def test_pool_is_R(self):
-        self.patch(RERANK_MIN=20, RERANK_FRAC=0.0)
-        with file_tally(self.db_path) as files:
-            self.db.retrieve_one(np.ones(D, np.float32), 200, 10)
-        st = query_stats(files)
-        self.assertGreater(st["scanned"], 20)
-        self.assertEqual(st["ids_read"], 20)
-        self.assertLessEqual(st["reranked"], 20)
-
-
-class TestTies(Base):
-    def test_lower_id_wins_ties(self):
-        e = np.eye(D)
-        write_db(self.db_path, [e[1], e[0], e[2], e[0], e[3], e[0]])   # ids 1, 3, 5 tie
-        os.environ["VECDB_K"] = "1"
-        db = VecDB(self.db_path, new_db=True)
-        res, _, _ = db.retrieve_one(e[0].astype(np.float32), 0, 3)
-        self.assertEqual(res, [1, 3, 5])
-
-
-class TestBranchRule(unittest.TestCase):
     def test_branches_grow_with_knob(self):
         b = [vec_db.branch_count(k) for k in range(0, 1000, 7)]
         self.assertEqual(b, sorted(b))
         self.assertGreater(b[-1], b[0])
-
-
-class TestRerankFormula(unittest.TestCase):
-    def test_formula(self):
-        self.assertEqual(vec_db.rerank_count(0), vec_db.RERANK_MIN)
-        big = 10 ** 7
-        self.assertEqual(vec_db.rerank_count(big), int(np.ceil(vec_db.RERANK_FRAC * big)))
 
 
 if __name__ == "__main__":

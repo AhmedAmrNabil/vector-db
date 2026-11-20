@@ -6,7 +6,7 @@ can open; it drops the file's clean cached pages). The query then has to read
 everything it touches from the SSD. Pages still mapped by another process are not
 dropped, so run this when nothing else uses the index.
 
-usage: cold_time.py <worktree> <db> <index> <tag> <qset> <knob> <nq>
+usage: cold_time.py <repo> <db> <index> <tag> <qset> <knob> <nq>
 """
 import os
 import sys
@@ -14,9 +14,9 @@ import time
 
 import numpy as np
 
-wt, db_path, idx, tag, qset, knob, nq = sys.argv[1:8]
+repo, db_path, idx, tag, qset, knob, nq = sys.argv[1:8]
 knob, nq = int(knob), int(nq)
-sys.path.insert(0, os.path.join(wt, "src"))
+sys.path.insert(0, os.path.join(repo, "src"))
 from vec_db import VecDB  # noqa: E402
 
 D = os.environ.get("VECDB_DATA", "data")

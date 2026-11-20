@@ -31,7 +31,7 @@ import tracemalloc
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from vec_db import PQ_M, ROW_BYTES, VecDB, recall_at_k, total_cost  # noqa: E402
+from vec_db import CODE_BYTES, ROW_BYTES, VecDB, recall_at_k, total_cost  # noqa: E402
 
 TARGETS = [0.75, 0.80, 0.85, 0.90, 0.95, 0.98, 0.99]
 PENALTY = 7.12e9
@@ -72,9 +72,9 @@ def query_stats(files: dict) -> dict:
         out["cost_" + stage] = b + 100 * d / 256
     out["lists"] = g("list_offsets") / 16
     out["branches"] = g("branch_offsets") / 16
-    out["centres_scored"] = g("centre_codes") / (PQ_M // 2)
+    out["centres_scored"] = g("centre_codes") / CODE_BYTES
     out["rechecked"] = g("centres") / ROW_BYTES
-    out["scanned"] = g("list_codes") / (PQ_M // 2)
+    out["scanned"] = g("list_codes") / CODE_BYTES
     out["ids_read"] = g("list_ids") / 4
     out["reranked"] = g("__db__") / ROW_BYTES
     return out
@@ -156,11 +156,7 @@ def run_knob(db, queries, gt, knob, mem_queries):
     }
 
 
-def path_size(p):
-    if not os.path.exists(p):
-        return 0
-    if os.path.isfile(p):
-        return os.path.getsize(p)
+def dir_size(p):
     return sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(p) for f in fs)
 
 
@@ -203,7 +199,7 @@ def main():
         print(f"build: {out['build_s']:.1f}s, peak RSS {out['build_peak_rss_mb']:.0f} MB")
     else:
         db = VecDB(database_file_path=args.db, index_file_path=args.index, new_db=False)
-    out["index_bytes"] = path_size(db.index_path)
+    out["index_bytes"] = dir_size(db.index_path)
     print(f"index on disk: {out['index_bytes'] / 1e6:.1f} MB  ({db.index_path})")
 
     suffix = f"_{args.qset}" if args.qset else ""
