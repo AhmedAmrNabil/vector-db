@@ -16,3 +16,4 @@ build/
 index_benchmarks/cache/
 
 data/
+*.index/
