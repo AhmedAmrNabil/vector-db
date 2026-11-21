@@ -1,3 +1,6 @@
+"""Adaptive probing: open every list whose centre is within (1 + eps) of the nearest one,
+so easy queries open a few lists and hard ones open many. eps * 100 becomes the knob."""
+
 import numpy as np
 import matplotlib.pyplot as plt
 from utils import *
@@ -22,8 +25,7 @@ for name, fixed, adaptive in pairs:
     )
 
 
-# how spread out are the centres around each query? this picture uses exact distances to all
-# centres, which a real query can't afford, so it only shows the idea behind adaptive probing
+# how many lists would each query open? (exact centre distances, capped at 320)
 def counts():
     q = load_queries()
     C = centroids(16384).astype(np.float32)

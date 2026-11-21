@@ -12,5 +12,9 @@ build/
 *.gz
 *.dat
 *.txt
-# index benchmarks: big intermediate files (ground truth, centroids, codes)
-index_benchmarks/cache/
+benchmarks/cache/
+docs/
+benchmarks/figures/
+benchmarks/logs/
+benchmarks/results/
+benchmarks/results_ip/

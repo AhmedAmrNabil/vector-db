@@ -1,3 +1,6 @@
+"""Methods without an index: brute force, the skip-scan from vec_db.py, and flat scans of
+SimHash bits and PCA-16 vectors followed by an exact re-rank."""
+
 import numpy as np
 import matplotlib.pyplot as plt
 from utils import *

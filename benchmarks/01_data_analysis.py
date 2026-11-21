@@ -1,3 +1,6 @@
+"""What the data looks like: exact ground truth, how close the 10th and 11th answers are,
+and how much variance the first PCA directions hold."""
+
 import numpy as np
 import matplotlib.pyplot as plt
 from utils import *

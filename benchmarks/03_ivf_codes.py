@@ -1,3 +1,6 @@
+"""A normal IVF index (1024 and 4096 lists, exact float32 routing) with every kind of code,
+plus how many true neighbours are even inside the opened lists."""
+
 import numpy as np
 import matplotlib.pyplot as plt
 from utils import *

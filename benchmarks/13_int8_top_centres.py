@@ -1,3 +1,9 @@
+"""Scalar quantization on the first level: the 256 top centres stored as int8 (64 B) instead of float32 (256 B).
+This step only has to put the branches in a rough order, so it doesn't need the exact values.
+Two versions: everything else as in 12_two_level.py, and with 8 re-checks per list and a pool of R.
+Run with --queryset N for each of 1234, 77, 2024. Once all four sets are done it picks the knobs and prints the scores.
+"""
+
 import os
 import numpy as np
 from utils import *

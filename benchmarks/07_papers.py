@@ -1,3 +1,6 @@
+"""Methods from recent papers, each swapped into the same design: 4096 lists, SOAR spilling,
+4-bit PQ 16 B, int8 centres, finer knob grid (score 65.66). One change at a time."""
+
 import numpy as np
 import matplotlib.pyplot as plt
 from utils import *
@@ -25,6 +28,7 @@ bar_scores(
     ref=base,
 )
 
+# what RAIR does to the lists at K = 16384
 K = 16384
 own = np.asarray(assignments(K)[0][:, 0])
 second = rair(K)[0]
@@ -47,6 +51,10 @@ ax.legend()
 save_fig(fig, "07_list_sizes")
 
 
+# ---- is the multi-index right to treat the two halves separately? ----
+# If the left and right half were independent, cell (i, j) would get about N * p(i) * p(j)
+# vectors. Compare the real cell sizes with that, and measure how much knowing the left
+# half tells about the right one (mutual information, out of a maximum of 8 bits).
 def imi_cells():
     from search import MultiIndex
 

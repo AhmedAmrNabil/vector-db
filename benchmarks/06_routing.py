@@ -1,3 +1,7 @@
+"""Routing (comparing the query with every list centre) was more than half of the bill.
+Compress the centres and re-check only the best few exactly. Shows the cost of each option,
+whether it loses recall, and the scores."""
+
 import numpy as np
 import matplotlib.pyplot as plt
 from utils import *
@@ -7,6 +11,10 @@ from search import ExactRouter, Int8Router, NestedRouter, PQRouter, run
 K = 16384
 Cn = centroids(K)
 
+# ---- cost of routing alone, 16,384 lists, 8 lists opened ----
+#   float32: K * 256 * 1.39
+#   int8:    K * 64 * 1.39 + 4K + 512 + 2p * 356
+#   PQ 16 B: K * 16 * 1.39 + 4K + 4096 * 1.39 + 4p * 356
 p = 8
 costs = {
     "float32 centres": ExactRouter(Cn).cost(p),
@@ -23,6 +31,7 @@ ax.set_xlabel(f"routing cost per query (millions), {K} lists")
 save_fig(fig, "06_routing_cost")
 
 
+# ---- does it lose recall? share of the true top 10 inside the opened lists ----
 def route_recall():
     Q = load_queries()
     gt = ground_truth()[0][:, :10]
@@ -91,6 +100,7 @@ b.set_xscale("log")
 b.set_xlabel("routing + scanning cost per query")
 save_fig(fig, "06_route_recall")
 
+# ---- the scores ----
 results = [
     ("4096, SOAR, PQ 16 B, float32 centres", run(4096, "soar", "pq16")),
     ("4096, SOAR, PQ 16 B, int8 centres", run(4096, "soar", "pq16", "int8")),

@@ -1,3 +1,6 @@
+"""Scalar quantisation (int8, int4) against the PQ codes: first in the plain IVF comparison from 03,
+then swapped into the final design, where only the list code changes."""
+
 import numpy as np
 import matplotlib.pyplot as plt
 from utils import *
@@ -8,7 +11,7 @@ for K in (1024, 4096):
     for c in ("sq8", "sq4", "pq16", "pq32x4"):
         run(K, "none", c)
 
-print("\n16384 lists, RAIR, PQ centres, adaptive probing")
+print("\nsingle-level design: 16384 lists, RAIR, PQ centres, adaptive probing")
 final_codes = [
     ("int8 64 B", "sq8"),
     ("int4 32 B", "sq4"),
@@ -20,6 +23,7 @@ rows = {
     for label, c in final_codes
 }
 
+# the other place the final design uses PQ: the list centres
 print("\nsame, but int8 centres (re-check 2p) instead of PQ centres")
 centres = [
     ("anisotropic PQ lists, int8 centres", "aniso32x4"),

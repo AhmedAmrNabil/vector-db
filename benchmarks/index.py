@@ -1,3 +1,6 @@
+"""Ground truth, k-means lists and the spilling assignments. Everything here is slow
+(minutes to an hour on the full 20M rows), so every result is saved in cache/."""
+
 import numpy as np
 from utils import *
 
@@ -126,6 +129,44 @@ def rair(K, lam=0.5, n_cands=10):
     return r, np.load(os.path.join(CACHE, f"srair_{K}.npy"))
 
 
+def spann(K, eps, reps=4):
+    """SPANN closure assignment (NeurIPS'21): a vector also goes into every list among its 4
+    nearest whose squared distance is within (1 + eps) of the nearest one, and the RNG rule skips
+    list j if an already chosen list c is closer to c_j than the vector is, d(c, c_j) < d(x, c_j).
+    Returns (N, 4) list ids, -1 where no copy."""
+
+    def compute():
+        C = centroids(K)
+        cn = (C * C).sum(1)
+        top = assignments(K)[0]
+        mm = db_memmap()
+        out = np.full((N, reps), -1, np.int32)
+        with timer(f"SPANN assignment K={K} eps={eps}"):
+            for s in range(0, N, 200_000):
+                x = np.array(mm[s : s + 200_000])
+                t = np.asarray(top[s : s + 200_000, :reps]).astype(np.int64)
+                cand = C[t]  # (n, 4, 64)
+                d = (
+                    1 + cn[t] - 2 * np.einsum("nd,nkd->nk", x, cand)
+                )  # squared distance x -> c_j
+                cc = (
+                    cn[t][:, :, None]
+                    + cn[t][:, None, :]
+                    - 2 * np.einsum("nid,njd->nij", cand, cand)
+                )  # c_i -> c_j
+                keep = np.zeros(t.shape, bool)
+                keep[:, 0] = True
+                for j in range(1, reps):
+                    ok = d[:, j] <= (1 + eps) * d[:, 0]
+                    for i in range(j):
+                        ok &= ~(keep[:, i] & (cc[:, i, j] < d[:, j]))
+                    keep[:, j] = ok
+                out[s : s + 200_000] = np.where(keep, t, -1)
+        return out
+
+    return cached_npy(f"spann_{K}_e{eps:g}", compute)
+
+
 _lists = {}
 
 
@@ -148,6 +189,11 @@ def build_lists(K, spill="none"):
         )
     elif spill == "soar":
         e_id, e_cl = np.concatenate([ids, ids]), np.concatenate([own, soar])
+    elif spill.startswith("spann"):  # spann0.3 = closure with eps 0.3 + RNG rule
+        a = spann(K, float(spill[5:]))
+        m = a >= 0
+        e_id = np.broadcast_to(ids[:, None], a.shape)[m]
+        e_cl = a[m]
     elif spill in ("rair", "srair"):
         sec = rair(K)[0 if spill == "rair" else 1]
         m = sec >= 0

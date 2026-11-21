@@ -1,3 +1,7 @@
+"""Store border vectors in a second list. 4096 lists, PQ 16 B, exact routing:
+no spilling vs second-nearest centre (SPANN) vs SOAR. Also a 2-D toy picture of how
+SPANN, SOAR and RAIR pick the second list."""
+
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.colors import ListedColormap
@@ -9,6 +13,7 @@ scores = [score(run(4096, spill, "pq16"))[0] for spill, _ in runs]
 bar_scores([label for _, label in runs], scores, "4096 lists, PQ 16 B", "04_spilling")
 
 
+# ---- 2-D toy example of the three rules (same formulas as index.py) ----
 rng = np.random.default_rng(3)
 g = np.stack(np.meshgrid(np.arange(5), np.arange(5)), -1).reshape(-1, 2).astype(float)
 C2 = g + rng.normal(0, 0.28, g.shape)  # 25 centres on a jittered grid
@@ -47,11 +52,13 @@ RAD = 0.45
 
 
 def coverage(x, lists):
+    """Share of queries near x (inside the circle) that would find x opening one list."""
     near = ((P - x) ** 2).sum(1) <= RAD**2
     ok = np.isin(cell.ravel(), [l for l in lists if l is not None])
     return (ok & near).sum() / near.sum()
 
 
+# a border vector where the three rules disagree, and an inner one where RAIR makes no copy
 best = None
 for _ in range(20000):
     x = rng.uniform(0.8, 3.2, 2)

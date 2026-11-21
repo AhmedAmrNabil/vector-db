@@ -1,3 +1,7 @@
+"""How far each code's estimate is from the true similarity, on the 500 test queries and their
+100 true neighbours (residuals against the 16,384 list centres). Also shows why RaBitQ and
+TurboQuant rotate first, and puts the measured codes on the tie simulation from 01."""
+
 import numpy as np
 import matplotlib.pyplot as plt
 from utils import *
@@ -10,6 +14,7 @@ own = assignments(K)[0][:, 0]
 Q = load_queries()
 gt = ground_truth()[0]
 
+# codes are trained on 500k random rows; the 500 x 100 true neighbours are added at the end
 rng = np.random.default_rng(5)
 train = np.sort(rng.choice(N, 500_000, replace=False))
 rows = np.concatenate([train, gt.ravel()])
@@ -83,6 +88,7 @@ b.set_xlim(0, 1.08)
 b.set_xlabel("recall@10 using the code only")
 save_fig(fig, "05_code_error")
 
+# the measured codes on top of the noise simulation from 01_data_analysis.py
 sim = load_result("tie_noise")
 fig, ax = plt.subplots(figsize=(6.2, 3.3))
 ax.plot(
@@ -110,6 +116,7 @@ ax.set_ylabel("recall@10 without re-ranking")
 ax.legend(fontsize=7, loc="lower left")
 save_fig(fig, "05_tie_noise")
 
+# RaBitQ / TurboQuant idea: after a random rotation every coordinate has the same bell shape
 r = Xs[e_id[:200_000]] - Cn[e_cl[:200_000]]
 o = r / np.linalg.norm(r, axis=1, keepdims=True)
 fig, (a, b) = plt.subplots(1, 2, figsize=(9, 2.8))

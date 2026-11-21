@@ -1,3 +1,7 @@
+"""Every table the documents need for the final design (int8 top centres, 8 re-checks per list, pool of R), from the
+saved runs of 13_int8_top_centres.py. Also how many entries each query of the final runs really opens, which sets the memory.
+"""
+
 import numpy as np
 from utils import *
 from index import centroids, build_lists

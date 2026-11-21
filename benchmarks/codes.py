@@ -1,3 +1,21 @@
+"""Compressed codes for list entries. Every code works on the residual r = x - c (c = centre of
+the list the entry is in), and score() returns the estimated dot product <q, x> = <q, c> + <q, r>.
+
+name        what it is                                   bytes
+pq16        PQ, 16 pieces x 256 choices (8 bit)          16
+pq8         PQ, 8 pieces x 256 choices                   8
+pq32x4      4-bit PQ, 32 pieces x 16 choices             16
+pq16x4      4-bit PQ, 16 pieces x 16 choices             8
+sq4 / sq8   scalar quantisation, 4 or 8 bits per number  32 / 64
+rabitq1     RaBitQ, 1 bit per number + 2 small floats    12
+erabitq2    Extended RaBitQ, 2 bits per number           18
+turboM2     TurboQuant mse, 2 bits per number            18
+turboP2     TurboQuant prod (1 bit mse + 1 bit QJL)      20
+opq32x4     OPQ rotation + 4-bit PQ                      16
+aniso32x4   anisotropic 4-bit PQ (ScaNN, eta = 4)        16
+aniso16x4   anisotropic 4-bit PQ, 8 bytes                8
+"""
+
 import json
 import numpy as np
 from utils import *
@@ -83,7 +101,7 @@ class SQ(Code):
 
 
 class PQ(Code):
-    """Product quantization of the residual: M pieces, each replaced by the nearest of ksub
+    """Product quantisation of the residual: M pieces, each replaced by the nearest of ksub
     learned points. Scoring is a sum of M lookups in a table built once per query."""
 
     def __init__(self, X, Cn, e_id, e_cl, M=16, ksub=256):
