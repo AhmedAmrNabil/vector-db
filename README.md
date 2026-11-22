@@ -1,6 +1,6 @@
-# Vector Database Project (Advanced Database Systems)
+# Vector DB: Two-level Spilled IVF-PQ16
 
-This repository contains the dataset generation pipeline and the reference vector database implementation for the Advanced Database Systems project.
+This repository contains the dataset generation pipeline and our vector index for the Advanced Database Systems project: a two-level spilled IVF index with 16-byte PQ codes, in [`src/vec_db.py`](src/vec_db.py).
 
 ---
 
@@ -11,7 +11,6 @@ This project uses [`uv`](https://github.com/astral-sh/uv) for Python environment
 ### Prerequisites
 - Python >= 3.11
 - [`uv`](https://docs.astral.sh/uv/) installed (or active via Nix if using `direnv allow` / `nix develop`)
-- Optional: NVIDIA GPU with CUDA for accelerated embedding generation
 
 ### Install Dependencies
 Run:
@@ -20,7 +19,7 @@ uv sync
 ```
 
 This synchronizes the virtual environment (`.venv`) with the required dependencies:
-- **`numpy`**: Vector representation, memory-mapped array access, and numerical computations.
+- **`numpy`**: Arrays, file access and all the math.
 - **`torch`** & **`sentence-transformers`**: Embedding inference using the `minishlab/potion-base-2M` model (64-dimensional float32 vectors).
 - **`requests`**: Downloading the OPUS OpenSubtitles dataset dump.
 
@@ -35,7 +34,7 @@ Builds `OpenSubtitles_en_20M_sorted.txt` and `OpenSubtitles_en_20M_emb_64.dat`:
 ```bash
 uv run python src/adb_project_generate_dataset.py --generate-train
 ```
-*(Downloads the ~1.5 GB OPUS source dump `en.txt.gz` automatically on the first run if not already present).*
+*(Downloads the 2.9 GB OPUS source dump `en.txt.gz` automatically on the first run if not already present).*
 
 ### Generate Held-Out Test Set
 Builds `test_<seed>_<size>.txt` and `test_<seed>_<size>_emb_64.dat` (requires the training set files to exist):
@@ -64,30 +63,67 @@ uv run python src/adb_project_generate_dataset.py --generate-train --generate-te
 
 ---
 
-## 3. Running & Testing Vector DB
+## 3. The Index
 
-The database interface and brute-force reference baseline are in [`src/vec_db.py`](src/vec_db.py).
+The index is in [`src/vec_db.py`](src/vec_db.py). The docstring at the top of the file lists
+the steps of a query, the index files and the bytes counted for each comparison.
 
-### Quick Interface & Cost Self-Test
-Runs a synthetic self-test (10,000 vectors, temporary database) to test interface correctness and cost reporting:
+- The second parameter of `retrieve_one` / `retrieve` is `eps_pct`: a list is opened when
+  its center is within `(1 + eps_pct / 100)` times the squared distance of the first opened
+  list. Larger values open more lists: higher recall, higher cost.
+- Our 7 knob values: `13, 17, 22, 28, 37, 58, 91`.
+
+### Index files
+`VecDB(database_file_path=...)` looks for the index in the folder
+`<database_file_path>.index/` next to the database file. If the folder already holds an
+index, nothing is built. Otherwise `_build_index` builds it: about 81 minutes
+and 2.6 GB of RAM for the 20M database (6.9 GB counting the cached database file). Our prebuilt index (12 files, about 628 MB) is
+in this repository through Git LFS, as `OpenSubtitles_en_20M_emb_64.dat.index/`.
+
+Install [Git LFS](https://git-lfs.com) and run `git lfs install` before cloning. If you have
+already cloned without it, run `git lfs pull`, otherwise the index files are only small text
+pointers.
+
+Put `OpenSubtitles_en_20M_emb_64.dat` in the root of the repository. If the database is
+somewhere else or has another name, copy the index folder next to it as
+`<database file name>.index/`, or pass the folder as `index_file_path`.
+
+### Quick self-test
+Builds the index on a random 10,000-row database and prints recall and cost for a few knob values:
 ```bash
 uv run python src/vec_db.py
 ```
 
-### Testing Against the Real Dataset
-In Python or an interactive notebook:
+### Measuring recall and cost on the real data
+```bash
+# exact top-10 for a query set (once per set)
+uv run python tools/make_data.py --set 1234 --queries test_1234_500_emb_64.dat
+# recall, cost per query, time and memory for each knob value
+uv run python tools/evaluate.py --db OpenSubtitles_en_20M_emb_64.dat --qset 1234 --knobs 13,17,22,28,37,58,91
+```
+`tools/build_profile.py` rebuilds the index and prints the time and peak memory of each build step (Linux).
+
+### Trying it from Python
 ```python
 import numpy as np
-from src.vec_db import VecDB, recall_at_k, total_cost
+from src.vec_db import VecDB, total_cost
 
-# 1. Initialize VecDB (set new_db=True to build index)
-db = VecDB(database_file_path="OpenSubtitles_en_20M_emb_64.dat", new_db=False)
+db = VecDB(database_file_path="OpenSubtitles_en_20M_emb_64.dat")
+queries = np.fromfile("test_1234_500_emb_64.dat", dtype=np.float32).reshape(-1, 64)
+results, bytes_read, dist_bytes = db.retrieve(queries[:10], 40, top_k=10)
+print(f"cost per query: {total_cost(bytes_read, dist_bytes) / 10:,.0f}")
+```
 
-# 2. Load test queries
-test_size = 500
-test_queries = np.memmap("test_1234_500_emb_64.dat", dtype=np.float32, mode="r", shape=(test_size, 64))
+---
 
-# 3. Retrieve top-10 neighbors (queries, tunable_parameter, top_k=10)
-results, bytes_read, dist_bytes = db.retrieve(test_queries[:10], skip=1, top_k=10)
-print(f"Bytes Read: {bytes_read:,} | Dist Bytes: {dist_bytes:,} | Total Cost: {total_cost(bytes_read, dist_bytes):,.0f}")
+## 4. Experiments
+
+[`benchmarks/`](benchmarks/) holds the experiments behind the design, in the order we ran
+them: data analysis, baselines, IVF with different codes, spilling, code accuracy, cheaper
+list choice, methods from papers, adaptive probing, the single-level design, memory, scalar
+quantization, two levels, uint8 top centers and the final tables. They simulate the
+cost of each design without building a `VecDB`, and save slow results in `benchmarks/cache/`.
+The papers behind the techniques are in [`papers/`](papers/).
+```bash
+cd benchmarks && uv run python run_all.py      # add --queries 50 for a quick check
 ```

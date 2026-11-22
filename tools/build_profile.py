@@ -1,9 +1,5 @@
-"""Fresh _build_index with wall time and peak RSS per step (measurement only).
-
-The build code is not changed: the module's build helpers are wrapped. At every step
-boundary the process's peak-RSS mark (VmHWM) is read and then reset by writing "5" to
-/proc/self/clear_refs (Linux). Work done inline in _build_index (grouping entries, the
-centres' PQ codes) shows up as a "between: A -> B" step.
+"""Time and peak RAM of each build step (Linux only).
+The RAM includes the parts of the database file the step read.
 
 usage: build_profile.py <repo> <db> <out_index> <out_json>
 """
@@ -38,19 +34,18 @@ class Profile:
         self.n_centres = None
 
     def mark(self, label):
-        """Closes the step running since the previous mark, under `label`. Repeated calls
-        of one helper (the PQ codebooks) and the tiny gaps between them become one step."""
+        """Ends a step. Repeated calls of the same helper are merged."""
         now = time.time()
-        step = {"step": label, "s": now - self.t, "peak_rss_mb": status_mb("VmHWM"),
-                "rss_after_mb": status_mb("VmRSS")}
+        step = {"step": label, "s": now - self.t, "peak_ram_mb": status_mb("VmHWM"),
+                "ram_after_mb": status_mb("VmRSS")}
         self.t = now
         reset_peak()
         prev = self.steps[-1] if self.steps else None
         if prev and (label == prev["step"] or label == f"between: {prev['step']} -> {prev['step']}"):
             prev["s"] += step["s"]
-            prev["peak_rss_mb"] = max(prev["peak_rss_mb"], step["peak_rss_mb"])
+            prev["peak_ram_mb"] = max(prev["peak_ram_mb"], step["peak_ram_mb"])
             if label == prev["step"]:
-                prev["rss_after_mb"] = step["rss_after_mb"]
+                prev["ram_after_mb"] = step["ram_after_mb"]
         else:
             self.steps.append(step)
 
@@ -70,27 +65,27 @@ class Profile:
 
 def kmeans_label(X, k, iters, *_):
     if k == V.TOP_T:
-        return "top level k-means (T=%d, %d centres, %d iters)" % (k, len(X), iters)
+        return "top level k-means (T=%d, %d centers, %d iters)" % (k, len(X), iters)
     if len(X) == P.n_centres:
-        return "centre PQ codebook (32 x k=16 on %d centres, %d iters)" % (len(X), iters)
+        return "center PQ codebook (32 x k=16 on %d centers, %d iters)" % (len(X), iters)
     return "list PQ codebook (32 x k=16 on %d residuals, %d iters)" % (len(X), iters)
 
 
 P = Profile()
-TRAIN = V._train_centroids
-V._train_centroids = P.wrap(TRAIN, "train centres")
-V._assign_rair = P.wrap(V._assign_rair, "assign rows + RAIR second list")
-V._encode_aniso = P.wrap(V._encode_aniso, "encode entries (anisotropic PQ)")
+TRAIN = V._train_centres
+V._train_centres = P.wrap(TRAIN, "train centers")
+V._assign_lists = P.wrap(V._assign_lists, "assign rows + RAIR second list")
+V._encode_entries = P.wrap(V._encode_entries, "encode entries (anisotropic PQ)")
 V._kmeans_small = P.wrap(V._kmeans_small, kmeans_label)
 
 reset_peak()
 t0 = time.time()
-V.VecDB(db_path, index_file_path=out_idx, new_db=True)
+V.VecDB(db_path, index_file_path=out_idx, new_db=False)._build_index()
 P.mark(f"after: {P.last} (branch assignment, rounding, writing all files)")
 total = time.time() - t0
 
 with open(out_json, "w") as f:
-    json.dump({"total_s": total, "steps": P.steps, "threads": V.BUILD_THREADS}, f, indent=1)
+    json.dump({"total_s": total, "steps": P.steps}, f, indent=1)
 for s in P.steps:
-    print(f"{s['s']:8.1f} s  peak {s['peak_rss_mb']:7.0f} MB  {s['step']}")
-print(f"total {total:.1f} s, max step peak {max(s['peak_rss_mb'] for s in P.steps):.0f} MB")
+    print(f"{s['s']:8.1f} s  peak {s['peak_ram_mb']:7.0f} MB  {s['step']}")
+print(f"total {total:.1f} s, max step peak {max(s['peak_ram_mb'] for s in P.steps):.0f} MB")
