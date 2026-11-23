@@ -12,3 +12,13 @@ build/
 *.gz
 *.dat
 *.txt
+
+data/
+*.index/
+!/OpenSubtitles_en_20M_emb_64.dat.index/
+benchmarks/cache/
+docs/
+benchmarks/figures/
+benchmarks/logs/
+benchmarks/results/
+benchmarks/results_ip/

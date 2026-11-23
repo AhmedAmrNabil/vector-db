@@ -5,6 +5,7 @@ description = "Vector database project"
 requires-python = ">=3.11"
 readme = "README.md"
 dependencies = [
+    "matplotlib>=3.11.2",
     "numpy>=2.4.6",
     "requests>=2.34.2",
     "sentence-transformers>=6.1.0",

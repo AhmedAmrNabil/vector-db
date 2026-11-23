@@ -1,203 +1,485 @@
-"""
-vec_db.py  --  Reference brute-force implementation (Advanced Databases project)
+"""Two-level Spilled IVF-PQ16.
 
-This file shows the REQUIRED interface and the REQUIRED cost counting.
-You replace the brute-force logic inside `retrieve_one` with your own index.
+A query (eps_pct is the knob):
+  1. score the T = 256 top centers, keep the max(16, 3 * eps_pct) closest branches
+     (a branch is the centers under one top center)
+  2. score the centers of those branches with their PQ codes
+  3. re-check the best centers exactly and open lists up to (1 + eps_pct / 100) * d1
+  4. score the entries of those lists with their PQ codes, keep the best R
+  5. re-rank those R exactly from the database file
 
-Two search functions
---------------------
-retrieve_one(query, skip, top_k=10)     <-- YOU IMPLEMENT THIS
-    Answers ONE query. Returns (result, bytes_read, dist_bytes).
-    NO CACHE, anywhere:
-      - nothing may be loaded at import time / at module level either,
-      - nothing may be stored on self and reused across calls,
-      - no global variables, no functools.lru_cache, no on-disk OS cache
-        assumptions.
-    Everything it needs, including small files such as centroids, must be
-    read from disk inside this call, every time it is called. Be careful
-    with anything you attach to `self` elsewhere in the class: if a later
-    call to retrieve_one() can read it without going back to disk, it is
-    a cache.
+Index files in <database_file_path>.index/, raw binary:
+    top_centres      uint8   (T, 64)     round((t - lo) / step)
+    top_scale        float32 (2, 64)     lo, step
+    top_norms        float32 (T,)        ||t||^2, before rounding
+    branch_offsets   int64   (T+1,)      branch b = center rows [off[b], off[b+1])
+    centres          float32 (K, 64)     in branch order
+    centre_codes     uint8   (K, 16)     32 x 4-bit PQ
+    centre_norms     float32 (K,)        ||c||^2
+    centre_codebook  float32 (32, 16, 2)
+    list_offsets     int64   (K+1,)      list c = entries [off[c], off[c+1])
+    list_codes       uint8   (E, 16)     PQ of row - center
+    list_ids         int32   (E,)        a spilled row appears twice
+    list_codebook    float32 (32, 16, 2)
 
-retrieve(queries, skip, top_k=10)       <-- PROVIDED, DO NOT CHANGE
-    Loops over the queries, calls retrieve_one for each, and sums the counters.
-    Because of this, costs are automatically counted PER QUERY.
-
-The second parameter (`skip` here) is your TUNABLE parameter. You may give it
-any name and any meaning, but it must stay the second parameter, and top_k=10
-must stay the third.
-
-Cost model (used for ranking):
-    cost = bytes_read + C * dist_bytes / 256
-    dist_bytes = distance_computations * bytes_per_vector_compared
-where C = 100 and 256 = size in bytes of one float32 vector of dimension 64.
+Bytes per comparison:
+    top center         64 + 4 (norm), plus 512 once per query for lo and step
+    center PQ code     16 + 4 (norm)
+    re-checked center  256 + 4 (norm)
+    list entry code    16
+    re-ranked row      256
+    lookup table       4096, two per query
 """
 
+import math
 import os
 from typing import Annotated, List, Tuple
 
 import numpy as np
 
-DIMENSION = 64                                   # embedding size
-FLOAT32_ELEMENT_SIZE = np.dtype(np.float32).itemsize     # 4 bytes
-ROW_BYTES = DIMENSION * FLOAT32_ELEMENT_SIZE             # 256 bytes per stored vector
+DIMENSION = 64
+FLOAT32_ELEMENT_SIZE = np.dtype(np.float32).itemsize
+ROW_BYTES = DIMENSION * FLOAT32_ELEMENT_SIZE
+NORM_BYTES = FLOAT32_ELEMENT_SIZE
 
-# Rows scored per chunk. Keeps peak RAM small (about 2 MB with the default)
-# while avoiding one Python call per row.
-CHUNK_ROWS = 2000
+# Build settings
+MAX_LISTS = 16_384            # K on 20M
+ROWS_PER_LIST = 1000
+KMEANS_SAMPLE = 2_000_000
+KMEANS_ITERS = 20
+RAIR_LAMBDA = 0.5
+RAIR_CANDIDATES = 10
+PQ_M = 32                     # sub-vectors per code
+PQ_KSUB = 16                  # 4 bits
+PQ_DS = DIMENSION // PQ_M     # dimensions per sub-vector
+CODE_BYTES = PQ_M // 2
+LIST_CB_SAMPLE = 200_000
+LIST_CB_ITERS = 15
+CENTRE_CB_ITERS = 25
+ANISO_ETA = 4.0               # weight of the error along x
+ANISO_PASSES = 2
+TOP_T = 256
+TOP_ITERS = 50
+
+# Retrieval settings
+# branches searched = max(BRANCH_MIN, BRANCH_PER_KNOB * eps_pct)
+BRANCH_MIN = 16
+BRANCH_PER_KNOB = 3
+RECHECK_PER_LIST = 8
+P_MAX = 320                   # most lists one query opens
+# rows re-ranked exactly: R = max(RERANK_MIN, RERANK_FRAC * entries scanned)
+RERANK_MIN = 200
+RERANK_FRAC = 0.003
+CODES_PER_READ = 65_536            # codes read at a time
+
+
+class _Counters:
+    def __init__(self):
+        self.bytes_read = 0
+        self.dist_bytes = 0
+
+
+def num_lists(n_rows: int) -> int:
+    """K: a power of two near n_rows / ROWS_PER_LIST, at most MAX_LISTS."""
+    k = 2 ** int(round(np.log2(max(1.0, n_rows / ROWS_PER_LIST))))
+    return int(max(1, min(MAX_LISTS, k, n_rows)))
+
+
+def branch_count(eps_pct: int) -> int:
+    """Grows with the knob, a fixed count caps recall."""
+    return int(max(BRANCH_MIN, math.ceil(eps_pct * BRANCH_PER_KNOB)))
+
+
+def rerank_count(n_entries: int) -> int:
+    return int(max(RERANK_MIN, math.ceil(RERANK_FRAC * n_entries)))
+
+
+# PQ helpers
+
+def _pack4(codes: np.ndarray) -> np.ndarray:
+    """(n, M) 4-bit codes -> (n, M/2) bytes, even sub-vector in the low 4 bits."""
+    c = codes.astype(np.uint8)
+    return (c[:, 0::2] | (c[:, 1::2] << 4)).astype(np.uint8)
+
+
+def _byte_table(table: np.ndarray) -> np.ndarray:
+    """(M, 16) table -> (M/2, 256) table indexed by a whole code byte."""
+    b = np.arange(256)
+    return (table[0::2][:, b & 15] + table[1::2][:, b >> 4]).astype(np.float32)
+
+
+def _score_codes(table: np.ndarray, codes: np.ndarray) -> np.ndarray:
+    return table[np.arange(table.shape[0]), codes].sum(axis=1, dtype=np.float32)
+
+
+# Build helpers
+
+def _kmeans_small(X, k, iters, seed=0):
+    rng = np.random.default_rng(seed)
+    cent = X[rng.choice(len(X), k, replace=len(X) < k)].copy()
+    for _ in range(iters):
+        a = np.argmin((cent * cent).sum(1)[None] - 2 * X @ cent.T, 1)
+        cnt = np.bincount(a, minlength=k)
+        s = np.zeros_like(cent)
+        np.add.at(s, a, X)
+        nz = cnt > 0
+        cent[nz] = s[nz] / cnt[nz, None]
+    return cent
+
+
+def _pq_codebook(X, iters, first_seed):
+    return np.stack([_kmeans_small(X[:, j * PQ_DS:(j + 1) * PQ_DS], PQ_KSUB, iters, seed=first_seed + j)
+                     for j in range(PQ_M)]).astype(np.float32)
+
+
+def _nearest_codes(X, cb):
+    return np.stack([np.argmin((cb[j] ** 2).sum(1)[None] - 2 * X[:, j * PQ_DS:(j + 1) * PQ_DS] @ cb[j].T, 1)
+                     for j in range(PQ_M)], 1)
+
+
+def _nearest_chunked(X, cent, cent_norms, chunk=16_384):
+    out = np.empty(len(X), np.int64)
+    for a in range(0, len(X), chunk):
+        out[a:a + chunk] = np.argmin(cent_norms[None] - 2 * X[a:a + chunk] @ cent.T, 1)
+    return out
+
+
+def _train_centres(db, n, k):
+    """k-means on a sample. Empty clusters restart at a random row."""
+    rng = np.random.default_rng(0)
+    sample = min(n, KMEANS_SAMPLE)
+    idx = np.sort(rng.choice(n, sample, replace=False))
+    X = np.array(db[idx])
+    cent = X[rng.choice(sample, k, replace=sample < k)].copy()
+    for _ in range(KMEANS_ITERS):
+        a = _nearest_chunked(X, cent, (cent * cent).sum(1))
+        cnt = np.bincount(a, minlength=k)
+        s = np.zeros_like(cent)
+        np.add.at(s, a, X)
+        empty = cnt == 0
+        cent[~empty] = s[~empty] / cnt[~empty, None]
+        if empty.any():
+            cent[empty] = X[rng.choice(sample, int(empty.sum()), replace=sample < int(empty.sum()))]
+    return cent.astype(np.float32)
+
+
+def _assign_lists(db, n, centres):
+    """Own list and second list (-1 = no copy) of every row.
+    RAIR (Yang and Chen): among the nearest centers pick argmin ||r2||^2 + lambda <r1, r2>,
+    r = center - x. No copy if the own center wins."""
+    centre_norms = (centres * centres).sum(1)
+    n_cand = min(RAIR_CANDIDATES, len(centres))
+    own = np.empty(n, np.int32)
+    second = np.empty(n, np.int32)
+
+    for a in range(0, n, 8192):
+        b = min(n, a + 8192)
+        x = np.asarray(db[a:b])
+        dist = centre_norms[None] - 2 * (x @ centres.T)
+        cand = np.argpartition(dist, n_cand - 1, 1)[:, :n_cand]
+        # column 0 = nearest center
+        cand = np.take_along_axis(cand, np.argsort(np.take_along_axis(dist, cand, 1), 1), 1)
+        resid = centres[cand] - x[:, None, :]
+        loss = (resid * resid).sum(2) + RAIR_LAMBDA * np.einsum("nd,nkd->nk", resid[:, 0], resid)
+        best = np.argmin(loss, 1)
+        own[a:b] = cand[:, 0]
+        second[a:b] = np.where(best == 0, -1, cand[np.arange(len(x)), best])
+    return own, second
+
+
+def _encode_entries(db, centres, entry_ids, entry_lists, cb):
+    """PQ codes of the residuals, picked with ScaNN's anisotropic loss
+    ||err||^2 + (eta - 1) <err, x>^2. The codebook itself is plain k-means."""
+    out = np.empty((len(entry_ids), CODE_BYTES), np.uint8)
+
+    for a in range(0, len(entry_ids), 800_000):
+        b = min(len(entry_ids), a + 800_000)
+        ids = entry_ids[a:b]
+        order = np.argsort(ids, kind="stable")        # file order
+        x = np.empty((b - a, DIMENSION), np.float32)
+        x[order] = np.asarray(db[ids[order]])
+        resid = x - centres[entry_lists[a:b]]
+        codes = _nearest_codes(resid, cb)
+        err = resid - np.concatenate([cb[m][codes[:, m]] for m in range(PQ_M)], 1)
+        for _ in range(ANISO_PASSES):
+            for m in range(PQ_M):
+                sl = slice(m * PQ_DS, (m + 1) * PQ_DS)
+                # error of the other sub-vectors
+                other_par = (err * x).sum(1) - (err[:, sl] * x[:, sl]).sum(1)
+                other_sq = (err * err).sum(1) - (err[:, sl] ** 2).sum(1)
+                # error of this one for each codeword
+                sub_err = resid[:, None, sl] - cb[m][None]
+                par = other_par[:, None] + (sub_err * x[:, None, sl]).sum(2)
+                best = np.argmin(other_sq[:, None] + (sub_err ** 2).sum(2) + (ANISO_ETA - 1) * par ** 2, 1)
+                codes[:, m] = best
+                err[:, sl] = sub_err[np.arange(len(best)), best]
+        out[a:b] = _pack4(codes)
+    return out
+
+
+def quantize_top(top):
+    top = top.astype(np.float32)
+    lo = top.min(0)
+    step = (top.max(0) - lo) / 255
+    step = np.where(step > 0, step, 1).astype(np.float32)
+    u = np.rint((top - lo) / step).clip(0, 255).astype(np.uint8)
+    return u, np.stack([lo, step]).astype(np.float32)
+
+
+def _write_index(out_dir, centres, centre_cb, centre_codes, list_offsets, list_cb, list_codes, entry_ids):
+    """Writes all files, with centers and lists reordered by branch."""
+    k = len(centres)
+    t = min(TOP_T, k)
+    top = _kmeans_small(centres, t, TOP_ITERS, seed=0).astype(np.float32)
+    top_norms = (top.astype(np.float64) ** 2).sum(1)
+    branch = _nearest_chunked(centres, top, top_norms.astype(np.float32))
+    perm = np.argsort(branch, kind="stable")
+    branch_off = np.zeros(t + 1, np.int64)
+    branch_off[1:] = np.cumsum(np.bincount(branch, minlength=t))
+    new_offsets = np.zeros(k + 1, np.int64)
+    new_offsets[1:] = np.cumsum(np.diff(list_offsets)[perm])
+    top_u8, top_scale = quantize_top(top)
+
+    def write(name, arr):
+        arr.tofile(os.path.join(out_dir, name))
+    write("top_centres", top_u8)
+    write("top_scale", top_scale)
+    write("top_norms", top_norms.astype(np.float32))
+    write("branch_offsets", branch_off)
+    write("centres", centres[perm])
+    write("centre_codes", centre_codes[perm])
+    write("centre_norms", (centres.astype(np.float64) ** 2).sum(1).astype(np.float32)[perm])
+    write("centre_codebook", centre_cb)
+    write("list_offsets", new_offsets)
+    write("list_codebook", list_cb)
+    # list_ids marks a finished build, so it gets its name last
+    ids_path = os.path.join(out_dir, "list_ids")
+    if os.path.exists(ids_path):
+        os.remove(ids_path)
+    with open(os.path.join(out_dir, "list_codes"), "wb") as fc, \
+            open(ids_path + ".tmp", "wb") as fi:
+        for c in perm:
+            a, b = int(list_offsets[c]), int(list_offsets[c + 1])
+            list_codes[a:b].tofile(fc)
+            entry_ids[a:b].astype(np.int32).tofile(fi)
+    os.replace(ids_path + ".tmp", ids_path)
 
 
 class VecDB:
     def __init__(self, database_file_path="saved_db.dat", index_file_path=None,
                  new_db=True) -> None:
-        # Only simple values (strings, integers) may be stored here.
-        # Do NOT read files or build arrays in __init__: that would be a cache.
-        # index_file_path defaults to None because the evaluator does not pass
-        # it: it only ever gives you database_file_path (the path to the raw
-        # database it wants you to index). Decide your own index file name(s)
-        # if index_file_path is None.
+        # the evaluator only passes the database path
         self.db_path = database_file_path
-        self.index_path = index_file_path
-        if new_db:
-            # a new database: build the index over the existing database file
+        self.index_path = index_file_path or (database_file_path + ".index")
+        # never overwrite a finished index
+        if new_db and not os.path.exists(os.path.join(self.index_path, "list_ids")):
             self._build_index()
 
-    # ------------------------------------------------------------------
-    # Provided utilities
-    # ------------------------------------------------------------------
     def _get_num_records(self) -> int:
         return os.path.getsize(self.db_path) // ROW_BYTES
 
     def insert_records(self, rows: Annotated[np.ndarray, (int, DIMENSION)]):
-        """Appends new rows to the database file and rebuilds the index.
-        OPTIONAL: the evaluator does not call this. Support it only if you
-        want to; it is not required for the project."""
+        """Appends rows and rebuilds the index."""
         num_old_records = self._get_num_records()
         num_new_records = len(rows)
         full_shape = (num_old_records + num_new_records, DIMENSION)
         mmap_vectors = np.memmap(self.db_path, dtype=np.float32, mode="r+", shape=full_shape)
         mmap_vectors[num_old_records:] = rows
         mmap_vectors.flush()
-        # Insertions are optional. Rebuild the index (or update it incrementally).
         self._build_index()
 
     def get_one_row(self, row_num: int) -> np.ndarray:
-        """Reads ONE row from disk without loading the whole file."""
         offset = row_num * ROW_BYTES
         mmap_vector = np.memmap(self.db_path, dtype=np.float32, mode="r",
                                 shape=(1, DIMENSION), offset=offset)
         return np.array(mmap_vector[0])
 
     def get_all_rows(self) -> np.ndarray:
-        """Loads the ENTIRE database into memory at once.
-
-        DANGER: on the 20M-row database this is ~5.12 GB, which by itself
-        blows the 200 MB retrieval memory limit many times over. Do not
-        call this from _build_index() in a way that keeps the result
-        alive into retrieve_one() (that would also be a cache), and never
-        call it from retrieve_one() at all. It exists only as a debugging
-        / offline-inspection convenience.
-        """
+        """Loads all 5 GB. For debugging only, never in retrieval."""
         num_records = self._get_num_records()
         vectors = np.memmap(self.db_path, dtype=np.float32, mode="r",
                             shape=(num_records, DIMENSION))
         return np.array(vectors)
 
+    def _file(self, name: str) -> str:
+        return os.path.join(self.index_path, name)
+
     def _build_index(self):
-        # Brute force needs no index. Your index building logic goes here:
-        # it may read the database and write index files, but must not keep
-        # anything in memory for later queries.
-        pass
+        n = self._get_num_records()
+        k = num_lists(n)
+        db = np.memmap(self.db_path, dtype=np.float32, mode="r", shape=(n, DIMENSION))
+        os.makedirs(self.index_path, exist_ok=True)
 
-    # ------------------------------------------------------------------
-    # Instrumented read: the ONLY place the brute force touches the file.
-    # Every byte read from the database file is counted from here.
-    # ------------------------------------------------------------------
-    def _read_rows(self, start_row: int, n_rows: int, step: int = 1) -> Tuple[np.ndarray, int]:
-        """
-        Reads `n_rows` rows starting at `start_row`, keeping every `step`-th row
-        (step=1 -> contiguous read). Returns (rows, bytes_read).
+        # 1. centers and lists of each row
+        centres = _train_centres(db, n, k)
+        own, second = _assign_lists(db, n, centres)
 
-        For step > 1 only the rows that are kept are counted as read; this
-        models a system that seeks directly to each kept row.
-        """
-        mm = np.memmap(self.db_path, dtype=np.float32, mode="r",
-                       offset=start_row * ROW_BYTES, shape=(n_rows, DIMENSION))
-        rows = np.array(mm[::step])          # copies only the kept rows into RAM
-        del mm
-        return rows, rows.shape[0] * ROW_BYTES
+        # 2. group by list, own copies before spilled ones
+        ids = np.arange(n, dtype=np.int64)
+        spilled = second >= 0
+        entry_ids = np.concatenate([ids, ids[spilled]])
+        entry_lists = np.concatenate([own, second[spilled]])
+        order = np.argsort(entry_lists, kind="stable")
+        entry_ids, entry_lists = entry_ids[order], entry_lists[order]
+        list_offsets = np.zeros(k + 1, np.int64)
+        list_offsets[1:] = np.cumsum(np.bincount(entry_lists, minlength=k))
+        del ids, spilled, own, second, order
 
-    # ------------------------------------------------------------------
-    # Retrieval
-    # ------------------------------------------------------------------
+        # 3. residual codes
+        rng = np.random.default_rng(2)
+        s = rng.choice(len(entry_ids), min(len(entry_ids), LIST_CB_SAMPLE), replace=False)
+        list_cb = _pq_codebook(np.asarray(db[entry_ids[s]]) - centres[entry_lists[s]],
+                               LIST_CB_ITERS, first_seed=0)
+        list_codes = _encode_entries(db, centres, entry_ids, entry_lists, list_cb)
+
+        # 4. center codes
+        centre_cb = _pq_codebook(centres, CENTRE_CB_ITERS, first_seed=40)
+        centre_codes = _pack4(_nearest_codes(centres, centre_cb))
+
+        # 5. top level and files
+        _write_index(self.index_path, centres, centre_cb, centre_codes,
+                     list_offsets, list_cb, list_codes, entry_ids)
+
+    @staticmethod
+    def _read(ctr: _Counters, path: str, dtype, row_len: int = 1, rows=None) -> np.ndarray:
+        """All retrieval reads, counted. rows: None (whole file), (start, stop) or row numbers.
+        Plain reads, because on Linux a memory-mapped file counts a big block around
+        every row we touch as used RAM, which can pass 200 MB."""
+        row_bytes = np.dtype(dtype).itemsize * row_len
+
+        def read_into(f, first_row, buf):
+            f.seek(int(first_row) * row_bytes)
+            if f.readinto(buf) != buf.nbytes:
+                raise IOError(f"{path} is too short (run git lfs pull if it is an index file)")
+
+        with open(path, "rb", buffering=0) as f:
+            if rows is None:
+                rows = (0, os.path.getsize(path) // row_bytes)
+            if isinstance(rows, tuple):
+                out = np.empty((rows[1] - rows[0], row_len), dtype)
+                read_into(f, rows[0], out)
+            else:
+                out = np.empty((len(rows), row_len), dtype)
+                for i, row in enumerate(rows):
+                    read_into(f, row, out[i])
+        ctr.bytes_read += out.nbytes
+        return out
+
+    def _query_table(self, ctr, name, q):
+        codebook = self._read(ctr, self._file(name), np.float32, PQ_KSUB * PQ_DS).reshape(PQ_M, PQ_KSUB, PQ_DS)
+        ctr.dist_bytes += PQ_M * PQ_KSUB * PQ_DS * FLOAT32_ELEMENT_SIZE
+        return _byte_table(np.einsum("mkd,md->mk", codebook.astype(np.float64), q.reshape(PQ_M, PQ_DS)))
+
+    def _candidate_centres(self, ctr, q, eps_pct):
+        """Steps 1-2: centers of the closest branches in PQ-distance order, and their norms."""
+        # 1. ||q - t||^2 with ||q|| = 1 and t rounded to lo + u * step
+        top = self._read(ctr, self._file("top_centres"), np.uint8, DIMENSION)
+        n_top = len(top)
+        lo, step = self._read(ctr, self._file("top_scale"), np.float32, DIMENSION).astype(np.float64)
+        top_norms = self._read(ctr, self._file("top_norms"), np.float32).ravel()
+        top_dist = 1.0 + top_norms - 2.0 * (top.astype(np.float64) @ (q * step) + q @ lo)
+        ctr.dist_bytes += n_top * (DIMENSION + NORM_BYTES) + 2 * ROW_BYTES    # + lo and step
+        branches = np.argsort(top_dist, kind="stable")[:min(n_top, branch_count(eps_pct))]
+
+        # 2. score those centers by PQ code
+        bounds = self._read(ctr, self._file("branch_offsets"), np.int64, 1,
+                            np.stack([branches, branches + 1], 1).ravel()).reshape(-1, 2)
+        table = self._query_table(ctr, "centre_codebook", q)
+        rows, approx, norms = [], [], []
+        for start, stop in bounds:
+            start, stop = int(start), int(stop)
+            codes = self._read(ctr, self._file("centre_codes"), np.uint8, CODE_BYTES, (start, stop))
+            norm = self._read(ctr, self._file("centre_norms"), np.float32, 1, (start, stop)).ravel()
+            ctr.dist_bytes += (stop - start) * (CODE_BYTES + NORM_BYTES)
+            rows.append(np.arange(start, stop, dtype=np.int64))
+            approx.append(norm - 2 * _score_codes(table, codes))
+            norms.append(norm)
+        by_approx = np.argsort(np.concatenate(approx), kind="stable")
+        return np.concatenate(rows)[by_approx], np.concatenate(norms)[by_approx]
+
+    def _open_lists(self, ctr, q, rows, norms, eps_pct):
+        """Step 3, SPANN-style pruning. Re-checks 8 more centers before each list and stops past
+        (1 + eps) * d1. Distances are squared and d1 is the first list opened, not the true nearest."""
+        eps = eps_pct / 100.0
+        max_lists = min(P_MAX, len(rows))
+        n_checkable = min(len(rows), RECHECK_PER_LIST * max_lists)
+        exact = np.empty(n_checkable, np.float64)
+        q_dot_c = np.empty(n_checkable, np.float64)
+        taken = np.zeros(n_checkable, bool)
+        n_checked, opened = 0, []
+        while len(opened) < max_lists:
+            need = min(len(rows), RECHECK_PER_LIST * (len(opened) + 1))
+            if need > n_checked:
+                centres = self._read(ctr, self._file("centres"), np.float32, DIMENSION,
+                                     rows[n_checked:need])
+                q_dot_c[n_checked:need] = centres.astype(np.float64) @ q
+                exact[n_checked:need] = 1.0 + norms[n_checked:need] - 2.0 * q_dot_c[n_checked:need]
+                ctr.dist_bytes += (need - n_checked) * (ROW_BYTES + NORM_BYTES)
+                n_checked = need
+            # never empty, we check more than we open
+            free = np.flatnonzero(~taken[:n_checked])
+            i = free[np.argmin(exact[free])]
+            if opened and exact[i] > (1.0 + eps) * exact[opened[0]]:
+                break
+            taken[i] = True
+            opened.append(i)
+        opened = np.array(opened, np.int64)
+        return rows[opened], q_dot_c[opened]
+
+    def _scan(self, ctr, q, lists, q_dot_c):
+        """Step 4: positions of the R best entries by q.c + q.residual."""
+        bounds = self._read(ctr, self._file("list_offsets"), np.int64, 1,
+                            np.stack([lists, lists + 1], 1).ravel()).reshape(-1, 2)
+        n = int(np.sum(bounds[:, 1] - bounds[:, 0]))
+        if n == 0:
+            return np.empty(0, np.int64)
+        pool = min(n, rerank_count(n))
+        table = self._query_table(ctr, "list_codebook", q)
+
+        def keep_best(score, pos):
+            keep = np.argpartition(-score, pool - 1)[:pool]
+            return score[keep], pos[keep]
+
+        best_score = np.empty(0, np.float32)
+        best_pos = np.empty(0, np.int64)
+        for qc, (start, stop) in zip(q_dot_c, bounds):
+            for a in range(int(start), int(stop), CODES_PER_READ):
+                b = min(int(stop), a + CODES_PER_READ)
+                codes = self._read(ctr, self._file("list_codes"), np.uint8, CODE_BYTES, (a, b))
+                ctr.dist_bytes += (b - a) * CODE_BYTES
+                best_score = np.concatenate([best_score, _score_codes(table, codes) + np.float32(qc)])
+                best_pos = np.concatenate([best_pos, np.arange(a, b, dtype=np.int64)])
+                if len(best_score) > 4 * pool:          # bounds memory
+                    best_score, best_pos = keep_best(best_score, best_pos)
+        if len(best_score) > pool:
+            best_score, best_pos = keep_best(best_score, best_pos)
+        return np.sort(best_pos)
+
     def retrieve_one(self, query: Annotated[np.ndarray, (DIMENSION,)],
-                     skip: int, top_k: int = 10) -> Tuple[List[int], int, int]:
-        """
-        Brute-force top-k cosine-similarity search for ONE query.
-        NO CACHE: nothing is stored on `self` or globally; the file is read
-        from disk on every call.
-
-        Parameters
-        ----------
-        query : one vector, shape (DIMENSION,) or (1, DIMENSION)
-        skip  : the TUNABLE parameter of this reference solution (2nd parameter)
-                    skip = 0 -> read every row of the database
-                    skip = 1 -> read one row, skip one     (every 2nd row)
-                    skip = s -> read one row, skip s rows  (every (s+1)-th row)
-                Larger skip = fewer candidates = cheaper but lower recall.
-                In your own index this can be anything (e.g. clusters to probe).
-        top_k : number of neighbours to return (3rd parameter, default 10)
-
-        Returns
-        -------
-        result     : list of the top_k row ids, best first
-                     (row number is the vector ID; ties -> lowest ID)
-        bytes_read : bytes read from the database/index files for this query
-        dist_bytes : distance_computations * bytes_per_vector_compared
-                     for this query
-        """
+                     eps_pct: int, top_k: int = 10) -> Tuple[List[int], int, int]:
+        """eps_pct is the knob, returns (ids, bytes_read, dist_bytes)."""
         query = np.asarray(query, dtype=np.float32)
         if query.size != DIMENSION:
-            raise ValueError(f"retrieve_one takes ONE query of {DIMENSION} values; "
+            raise ValueError(f"retrieve_one takes ONE query of {DIMENSION} values, "
                              f"got shape {query.shape}")
-
-        # Scores are computed in float64 for precision consistency.
         q = query.reshape(-1).astype(np.float64)
+        q /= np.linalg.norm(q)
+        ctr = _Counters()
 
-        step = skip + 1
-        num_records = self._get_num_records()
+        rows, norms = self._candidate_centres(ctr, q, eps_pct)
+        lists, q_dot_c = self._open_lists(ctr, q, rows, norms, eps_pct)
+        pos = self._scan(ctr, q, lists, q_dot_c)
+        if len(pos) == 0:
+            return [], int(ctr.bytes_read), int(ctr.dist_bytes)
 
-        best_scores = np.full(top_k, -np.inf, dtype=np.float64)
-        best_ids = np.full(top_k, -1, dtype=np.int64)
-        bytes_read = 0
-        distance_computations = 0
-
-        for chunk_start in range(0, num_records, CHUNK_ROWS * step):
-            n_rows = min(CHUNK_ROWS * step, num_records - chunk_start)
-            rows, nb = self._read_rows(chunk_start, n_rows, step)
-            bytes_read += nb
-
-            ids = chunk_start + np.arange(0, n_rows, step, dtype=np.int64)
-            rows64 = rows.astype(np.float64)
-
-            # dot product
-            scores = (rows64 @ q)
-            distance_computations += rows.shape[0]
-
-            # merge this chunk with the running top-k; lowest ID wins ties
-            all_scores = np.concatenate([best_scores, scores])
-            all_ids = np.concatenate([best_ids, ids])
-            order = np.lexsort((all_ids, -all_scores))[:top_k]
-            best_scores = all_scores[order]
-            best_ids = all_ids[order]
-
-        # Brute force compares full float32 vectors (256 bytes each).
-        bytes_per_vector_compared = ROW_BYTES
-        dist_bytes = distance_computations * bytes_per_vector_compared
-
-        # drop the -1 placeholders (only present if fewer than top_k rows were read)
-        result = [int(i) for i in best_ids if i >= 0]
-        return result, int(bytes_read), int(dist_bytes)
+        # 5. re-rank. Rows have norm 1, so dot = cosine. Lower id wins ties.
+        ids = self._read(ctr, self._file("list_ids"), np.int32, 1, pos).ravel().astype(np.int64)
+        cand = np.unique(ids)
+        vectors = self._read(ctr, self.db_path, np.float32, DIMENSION, cand)
+        scores = vectors.astype(np.float64) @ q
+        ctr.dist_bytes += len(cand) * ROW_BYTES
+        best = np.lexsort((cand, -scores))[:top_k]
+        return [int(i) for i in cand[best]], int(ctr.bytes_read), int(ctr.dist_bytes)
 
     def retrieve(self, queries: Annotated[np.ndarray, (int, DIMENSION)],
                  skip: int, top_k: int = 10) -> Tuple[List[List[int]], int, int]:
@@ -223,9 +505,6 @@ class VecDB:
             total_dist_bytes += dist_bytes
         return results, total_bytes_read, total_dist_bytes
 
-    # ------------------------------------------------------------------
-    # Similarity measure (provided; kept for reference / checking)
-    # ------------------------------------------------------------------
     def _cal_score(self, vec1, vec2):
         dot_product = np.dot(vec1, vec2)
         norm_vec1 = np.linalg.norm(vec1)
@@ -233,53 +512,44 @@ class VecDB:
         return dot_product / (norm_vec1 * norm_vec2)
 
 
-# ----------------------------------------------------------------------
-# Cost and recall helpers (use them to check your own numbers)
-# ----------------------------------------------------------------------
-C = 100                     # exchange rate between computation and bytes
-FLOAT32_VECTOR_BYTES = 256  # 64 * 4
+C = 100
+FLOAT32_VECTOR_BYTES = 256
 
 
 def total_cost(bytes_read: int, dist_bytes: int) -> float:
-    """cost = bytes_read + C * dist_bytes / 256"""
     return bytes_read + C * dist_bytes / FLOAT32_VECTOR_BYTES
 
 
 def recall_at_k(results: List[List[int]], truth: List[List[int]]) -> float:
-    """Mean fraction of the true top-k found, averaged over queries."""
     hits = [len(set(r) & set(t)) / len(t) for r, t in zip(results, truth)]
     return float(np.mean(hits))
 
 
 if __name__ == "__main__":
-    # Small, self-contained self-test: writes a RANDOM 10,000-row database to
-    # a temp file, runs the brute-force reference over it, and cleans up.
-    # This only exercises the interface and counting shown above -- it says
-    # nothing about your own index's recall/cost on the real data.
-    #
-    # To try this against the real project data instead, point
-    # database_file_path at the 20M-row embedding file you were given (see
-    # the dataset-generation scripts), e.g.:
-    #     db = VecDB(database_file_path="OpenSubtitles_en_20M_emb_64.dat", new_db=False)
+    # self-test on 10,000 random unit vectors
+    import shutil
     import time
 
     demo_path = "demo_db.dat"
     rng = np.random.default_rng(123)
-    demo_rows = rng.random((10_000, DIMENSION)).astype(np.float32)
-    mm = np.memmap(demo_path, dtype=np.float32, mode="w+", shape=demo_rows.shape)
-    mm[:] = demo_rows[:]
-    mm.flush()
-    del mm
+    demo_rows = rng.normal(size=(10_000, DIMENSION))
+    demo_rows = (demo_rows / np.linalg.norm(demo_rows, axis=1, keepdims=True)).astype(np.float32)
+    demo_rows.tofile(demo_path)
 
-    db = VecDB(database_file_path=demo_path, new_db=False)
+    t0 = time.time()
+    db = VecDB(database_file_path=demo_path, new_db=True)
+    print(f"index built in {time.time() - t0:.1f}s -> {db.index_path}")
     rng = np.random.default_rng(456)
-    Q = rng.random((20, DIMENSION)).astype(np.float32)
+    Q = rng.normal(size=(20, DIMENSION)).astype(np.float32)
+    Qn = Q.astype(np.float64) / np.linalg.norm(Q.astype(np.float64), axis=1, keepdims=True)
+    S = demo_rows.astype(np.float64) @ Qn.T
+    ids = np.arange(len(demo_rows))
+    truth = [list(np.lexsort((ids, -S[:, i]))[:10]) for i in range(len(Q))]
 
-    truth, b0, d0 = db.retrieve(Q, 0, 10)
-    print(f"skip=0  bytes_read={b0:,}  dist_bytes={d0:,}  cost={total_cost(b0, d0):,.0f}")
-    for s in (1, 3, 7, 15):
+    for knob in (13, 17, 22, 28, 37, 58, 91):
         t0 = time.time()
-        res, b, d = db.retrieve(Q, s, 10)
-        print(f"skip={s:<2d} recall={recall_at_k(res, truth):.3f}  bytes_read={b:,}  "
-              f"dist_bytes={d:,}  cost={total_cost(b, d):,.0f}  10log(cost)={10 * np.log10(total_cost(b, d)):,.0f}  ({time.time()-t0:.2f}s)")
+        res, b, d = db.retrieve(Q, knob, 10)
+        print(f"knob={knob:<4d} recall={recall_at_k(res, truth):.3f}  bytes_read={b:,}  "
+              f"dist_bytes={d:,}  cost={total_cost(b, d):,.0f}  ({time.time()-t0:.2f}s)")
     os.remove(demo_path)
+    shutil.rmtree(db.index_path)
