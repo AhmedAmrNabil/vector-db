@@ -1,20 +1,23 @@
-"""Two-level Spilled IVF-PQ16, with codes read in stages and an int8 re-rank.
+"""Two-level Spilled IVF-PQ16, with code bytes read in a per-query order and an int8 re-rank.
 
 A query (eps_pct is the knob):
   1. score the T = 256 top centers, keep the max(16, 3 * eps_pct) closest branches
      (a branch is the centers under one top center)
   2. score the centers of those branches with the first 8 bytes of their PQ codes, and the best
      max(512, half) of them again with the last 8 bytes
-  3. re-check the best centers on their int8 copy and open lists up to (1 + eps_pct / 100) * d1
-  4. score every entry of those lists with the first 4 bytes of its PQ code, the best
-     max(W, 40%) with the next 4 bytes, and the best W = max(R, 5000, 10%) with the last 8.
-     From knob 100 on, every entry gets the first 8 bytes.
+  3. re-check the best centers on their int8 copy and open every list whose center is at most
+     0.003 * eps_pct farther than the nearest one (plain distances, not squared)
+  4. order the 16 bytes of a PQ code by how much they can move this query's score, then score
+     every entry of those lists with its 4 most telling bytes, the best max(W, LIST_STAGE_SHARE)
+     with the next 4, and the best W = max(R, 5000, 10%) with the last 8
   5. score the best R = max(300, 0.3%) rows on the int8 copy of the database
   6. re-rank the best max(40, 20%) of those exactly from the database file
 
-A code is 16 bytes and byte j holds sub-vectors 2j and 2j + 1, so its first bytes describe the
-first dimensions. Each stage of a code lives in its own file, so a stage reads only the bytes of
-the entries that reach it. The stages add up to the same score as the whole code.
+A code is 16 bytes and byte j holds sub-vectors 2j and 2j + 1. How much byte j can move a score
+depends on the query: it is the spread of the query's lookup table over that byte's codewords.
+Each byte lives in its own file, so a query reads its most telling bytes first, and each later
+stage reads only the bytes of the entries that reach it. The stages add up to the same score as
+the whole code.
 
 Index files in <database_file_path>.index/, raw binary:
     top_centres         uint8   (T, 64)     round((t - lo) / step)
@@ -30,9 +33,7 @@ Index files in <database_file_path>.index/, raw binary:
     centres_int8_scale  float32 (2, 64)     lo, step
     centre_codebook     float32 (32, 16, 2)
     list_offsets        int64   (K+1,)      list c = entries [off[c], off[c+1])
-    list_codes_0        uint8   (E, 4)      bytes 0-3 of the PQ code of row - center
-    list_codes_1        uint8   (E, 4)      bytes 4-7
-    list_codes_2        uint8   (E, 8)      bytes 8-15
+    list_code_byte_<j>  uint8   (E,)        byte j (0-15) of the PQ code of row - center
     list_ids            int32   (E,)        a spilled row appears twice
     list_codebook       float32 (32, 16, 2)
     rows_int8           uint8   (N, 64)     round((x - lo) / step), the whole database
@@ -89,12 +90,11 @@ P_MAX = 320                   # most lists one query opens
 CENTRE_SPLITS = (8, 16)       # end byte of each stage of a center code
 CENTRE_REFINE_MIN = 512
 CENTRE_REFINE_SHARE = 0.5
+# lists open while sqrt(d) <= sqrt(d1) + OPEN_GAP_PER_KNOB * eps_pct
+OPEN_GAP_PER_KNOB = 0.003
 # entries that reach stage s of their code: max(W, LIST_STAGE_SHARE[s] * n), and W for the last
-LIST_SPLITS = (4, 8, 16)      # end byte of each stage of a list code
+LIST_STAGE_BYTES = (4, 4, 8)  # bytes of a list code read in each stage, most telling first
 LIST_STAGE_SHARE = (1.0, 0.4)
-# From this knob on, every entry gets the first two stages (8 bytes). The widest searches sit at the
-# recall ceiling, where more lists cannot win back true answers that a 4-byte score dropped.
-FULL_FIRST_STAGE_KNOB = 100
 # W = max(R, REFINE_MIN, REFINE_FRAC * n), the entries scored with the whole code
 REFINE_MIN = 5000
 REFINE_FRAC = 0.1
@@ -129,11 +129,10 @@ def rerank_count(n_entries: int) -> int:
     return int(max(RERANK_MIN, math.ceil(RERANK_FRAC * n_entries)))
 
 
-def stage_counts(n_entries: int, eps_pct: int) -> List[int]:
+def stage_counts(n_entries: int) -> List[int]:
     """Entries scored by each stage of a list code, never more than the stage before."""
     w = min(n_entries, max(rerank_count(n_entries), REFINE_MIN, math.ceil(REFINE_FRAC * n_entries)))
-    shares = LIST_STAGE_SHARE if eps_pct < FULL_FIRST_STAGE_KNOB else (1.0,) * len(LIST_STAGE_SHARE)
-    counts = [min(n_entries, max(w, math.ceil(share * n_entries))) for share in shares]
+    counts = [min(n_entries, max(w, math.ceil(share * n_entries))) for share in LIST_STAGE_SHARE]
     return counts + [w]
 
 
@@ -289,6 +288,12 @@ def _write_split(out_dir, name, codes, splits):
         start = end
 
 
+def _write_code_bytes(byte_files, codes):
+    """Appends column j of codes (n, 16) to byte_files[j]."""
+    for j, f in enumerate(byte_files):
+        np.ascontiguousarray(codes[:, j]).tofile(f)
+
+
 def _write_centre_files(out_dir, centres, centre_codes):
     """Center files, for centers already in branch order."""
     norms = (centres.astype(np.float64) ** 2).sum(1).astype(np.float32)
@@ -345,16 +350,13 @@ def _write_index(out_dir, centres, centre_cb, centre_codes, list_offsets, list_c
     ids_path = os.path.join(out_dir, "list_ids")
     if os.path.exists(ids_path):
         os.remove(ids_path)
-    stage_files = [open(os.path.join(out_dir, f"list_codes_{s}"), "wb") for s in range(len(LIST_SPLITS))]
+    byte_files = [open(os.path.join(out_dir, f"list_code_byte_{j}"), "wb") for j in range(CODE_BYTES)]
     with open(ids_path + ".tmp", "wb") as fi:
         for c in perm:
             a, b = int(list_offsets[c]), int(list_offsets[c + 1])
-            start = 0
-            for f, end in zip(stage_files, LIST_SPLITS):
-                np.ascontiguousarray(list_codes[a:b, start:end]).tofile(f)
-                start = end
+            _write_code_bytes(byte_files, list_codes[a:b])
             entry_ids[a:b].astype(np.int32).tofile(fi)
-    for f in stage_files:
+    for f in byte_files:
         f.close()
     os.replace(ids_path + ".tmp", ids_path)
 
@@ -476,10 +478,17 @@ class VecDB:
         ctr.bytes_read += out.nbytes
         return out
 
-    def _query_table(self, ctr, name, q):
+    def _query_table(self, ctr, name, q, byte_order=False):
+        """Lookup table indexed by a whole code byte. With byte_order, also the code bytes from the
+        most to the least telling for this query: a byte that can move the score more comes first,
+        measured by the spread of q.codeword over the codewords of its two sub-vectors."""
         codebook = self._read(ctr, self._file(name), np.float32, PQ_KSUB * PQ_DS).reshape(PQ_M, PQ_KSUB, PQ_DS)
         ctr.dist_bytes += PQ_M * PQ_KSUB * PQ_DS * FLOAT32_ELEMENT_SIZE
-        return _byte_table(np.einsum("mkd,md->mk", codebook.astype(np.float64), q.reshape(PQ_M, PQ_DS)))
+        sub = np.einsum("mkd,md->mk", codebook.astype(np.float64), q.reshape(PQ_M, PQ_DS))
+        if not byte_order:
+            return _byte_table(sub)
+        spread = sub.var(axis=1).reshape(CODE_BYTES, 2).sum(axis=1)
+        return _byte_table(sub), np.argsort(-spread, kind="stable")
 
     def _candidate_centres(self, ctr, q, eps_pct):
         """Steps 1-2: centers of the closest branches, best first by their PQ distance."""
@@ -524,10 +533,14 @@ class VecDB:
         return rows[np.concatenate([head, order[n_refined:]])]
 
     def _open_lists(self, ctr, q, rows, eps_pct):
-        """Step 3, SPANN-style pruning. Re-checks 8 more centers before each list and stops past
-        (1 + eps) * d1. Distances are squared and d1 is the first list opened, not the true nearest.
-        A re-check uses the int8 copy of the center and its exact norm."""
-        eps = eps_pct / 100.0
+        """Step 3. Re-checks 8 more centers before each list and stops at the first center more than
+        gap = OPEN_GAP_PER_KNOB * eps_pct farther from the query than the first list opened (plain
+        distances, the first list is the closest re-checked center, not always the true nearest).
+        A true answer at distance a from the query, stored at distance r from its center, has its
+        center within a + r of the query, so the room needed beyond the nearest center depends on
+        the list sizes and not on how close the query happens to be to a center. A re-check uses
+        the int8 copy of the center and its exact norm."""
+        gap = OPEN_GAP_PER_KNOB * eps_pct
         max_lists = min(P_MAX, len(rows))
         n_checkable = min(len(rows), RECHECK_PER_LIST * max_lists)
         exact = np.empty(n_checkable, np.float64)
@@ -552,47 +565,47 @@ class VecDB:
             # never empty, we check more than we open
             free = np.flatnonzero(~taken[:n_checked])
             i = free[np.argmin(exact[free])]
-            if opened and exact[i] > (1.0 + eps) * exact[opened[0]]:
+            if opened and math.sqrt(max(exact[i], 0.0)) > math.sqrt(max(exact[opened[0]], 0.0)) + gap:
                 break
             taken[i] = True
             opened.append(i)
         opened = np.array(opened, np.int64)
         return rows[opened], q_dot_c[opened]
 
-    def _scan(self, ctr, q, lists, q_dot_c, eps_pct):
+    def _scan(self, ctr, q, lists, q_dot_c):
         """Step 4: positions of the R best entries by q.c + q.residual, best first.
-        Every entry gets the first stage of its code, and each later stage goes only to the best
-        entries by the score so far (stage_counts)."""
+        Every entry gets the first stage of its code (the most telling bytes for this query), and
+        each later stage goes only to the best entries by the score so far (stage_counts)."""
         bounds = self._read(ctr, self._file("list_offsets"), np.int64, 1,
                             np.stack([lists, lists + 1], 1).ravel()).reshape(-1, 2)
         n = int(np.sum(bounds[:, 1] - bounds[:, 0]))
         if n == 0:
             return np.empty(0, np.int64)
-        table = self._query_table(ctr, "list_codebook", q)
-        counts = stage_counts(n, eps_pct)
+        table, byte_order = self._query_table(ctr, "list_codebook", q, byte_order=True)
+        counts = stage_counts(n)
+        stages = np.split(byte_order, np.cumsum(LIST_STAGE_BYTES)[:-1])
 
-        first = LIST_SPLITS[0]
+        def stage_score(cols, rows):
+            codes = np.stack([self._read(ctr, self._file(f"list_code_byte_{j}"), np.uint8, 1, rows).ravel()
+                              for j in cols], axis=1)
+            ctr.dist_bytes += codes.size
+            return _score_codes(table[cols], codes)
+
         score = np.empty(n, np.float32)
         pos = np.empty(n, np.int64)
         done = 0
         for qc, (start, stop) in zip(q_dot_c, bounds):
             for a in range(int(start), int(stop), CODES_PER_READ):
                 b = min(int(stop), a + CODES_PER_READ)
-                codes = self._read(ctr, self._file("list_codes_0"), np.uint8, first, (a, b))
-                ctr.dist_bytes += (b - a) * first
-                score[done:done + b - a] = _score_codes(table[:first], codes) + np.float32(qc)
+                score[done:done + b - a] = stage_score(stages[0], (a, b)) + np.float32(qc)
                 pos[done:done + b - a] = np.arange(a, b, dtype=np.int64)
                 done += b - a
 
         keep = np.arange(n)
-        start = first
-        for s, end in enumerate(LIST_SPLITS[1:], 1):
+        for s, cols in enumerate(stages[1:], 1):
             if counts[s] < len(keep):
                 keep = keep[np.argpartition(-score[keep], counts[s] - 1)[:counts[s]]]
-            codes = self._read(ctr, self._file(f"list_codes_{s}"), np.uint8, end - start, pos[keep])
-            ctr.dist_bytes += len(keep) * (end - start)
-            score[keep] += _score_codes(table[start:end], codes)
-            start = end
+            score[keep] += stage_score(cols, pos[keep])
         pool = min(len(keep), rerank_count(n))
         if pool < len(keep):
             keep = keep[np.argpartition(-score[keep], pool - 1)[:pool]]
@@ -612,7 +625,7 @@ class VecDB:
 
         rows = self._candidate_centres(ctr, q, eps_pct)
         lists, q_dot_c = self._open_lists(ctr, q, rows, eps_pct)
-        pos = self._scan(ctr, q, lists, q_dot_c, eps_pct)
+        pos = self._scan(ctr, q, lists, q_dot_c)
         if len(pos) == 0:
             return [], int(ctr.bytes_read), int(ctr.dist_bytes)
 
@@ -702,7 +715,7 @@ if __name__ == "__main__":
     ids = np.arange(len(demo_rows))
     truth = [list(np.lexsort((ids, -S[:, i]))[:10]) for i in range(len(Q))]
 
-    for knob in (14, 18, 22, 30, 40, 64, 112):
+    for knob in (14, 20, 24, 30, 42, 58, 84):
         t0 = time.time()
         res, b, d = db.retrieve(Q, knob, 10)
         print(f"knob={knob:<4d} recall={recall_at_k(res, truth):.3f}  bytes_read={b:,}  "
