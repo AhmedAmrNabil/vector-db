@@ -15,14 +15,13 @@ import tracemalloc
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from vec_db import (CENTRE_SPLITS, CODE_BYTES, DIMENSION, LIST_STAGE_BYTES, ROW_BYTES, VecDB,  # noqa: E402
-                    recall_at_k, total_cost)
+from vec_db import CENTRE_SPLITS, DIMENSION, LIST_SPLITS, ROW_BYTES, VecDB, recall_at_k, total_cost  # noqa: E402
 
 TARGETS = [0.75, 0.80, 0.85, 0.90, 0.95, 0.98, 0.99]
 PENALTY = 7.12e9
 
 CENTRE_CODE_FILES = tuple(f"centre_codes_{s}" for s in range(len(CENTRE_SPLITS)))
-LIST_CODE_FILES = tuple(f"list_code_byte_{j}" for j in range(CODE_BYTES))
+LIST_CODE_FILES = tuple(f"list_codes_{s}" for s in range(len(LIST_SPLITS)))
 # files read by each step
 STEPS = {
     "routing": ("top_centres", "top_scale", "top_norms", "branch_offsets", "centre_codebook",
@@ -65,13 +64,9 @@ def query_stats(files):
     stats["branches"] = nbytes("branch_offsets") / 16
     stats["centres_scored"] = nbytes(CENTRE_CODE_FILES[0]) / CENTRE_SPLITS[0]
     stats["rechecked"] = nbytes("centres_int8") / DIMENSION
-    # one byte per entry and file. The bytes of a stage differ per query, so sort the files by
-    # bytes read: the first stage's files were read for every entry, the later ones for fewer.
-    per_file = sorted((nbytes(name) for name in LIST_CODE_FILES), reverse=True)
-    first = 0
-    for s, width in enumerate(LIST_STAGE_BYTES):
-        stats["scanned" if s == 0 else f"stage{s}_entries"] = per_file[first]
-        first += width
+    stats["scanned"] = nbytes(LIST_CODE_FILES[0]) / LIST_SPLITS[0]
+    for s in range(1, len(LIST_SPLITS)):
+        stats[f"stage{s}_entries"] = nbytes(LIST_CODE_FILES[s]) / (LIST_SPLITS[s] - LIST_SPLITS[s - 1])
     stats["ids_read"] = nbytes("list_ids") / 4
     stats["int8_rows"] = nbytes("rows_int8") / DIMENSION
     stats["reranked"] = nbytes("__db__") / ROW_BYTES

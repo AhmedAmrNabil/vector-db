@@ -1,6 +1,6 @@
 # Vector DB: Two-level Spilled IVF-PQ16
 
-This repository contains the dataset generation pipeline and our vector index for the Advanced Database Systems project: a two-level spilled IVF index with 16-byte PQ codes whose bytes are read in a per-query order, and an int8 re-rank, in [`src/vec_db.py`](src/vec_db.py).
+This repository contains the dataset generation pipeline and our vector index for the Advanced Database Systems project: a two-level spilled IVF index with 16-byte PQ codes read in stages and an int8 re-rank, in [`src/vec_db.py`](src/vec_db.py).
 
 ---
 
@@ -71,14 +71,15 @@ the steps of a query, the index files and the bytes counted for each comparison.
 - The second parameter of `retrieve_one` / `retrieve` is `eps_pct`: a list is opened when
   its center is at most `0.003 * eps_pct` farther from the query than the first opened list
   (plain distances, not squared). Larger values open more lists: higher recall, higher cost.
-  The knob also sets the number of branches searched (`3 * eps_pct`).
-- Our 7 knob values: `14, 20, 24, 30, 42, 58, 84`.
+  The knob also sets the number of branches searched (`3 * eps_pct`), and from 75 on every
+  scanned entry gets the first 8 bytes of its code instead of 4.
+- Our 7 knob values: `16, 20, 26, 32, 44, 62, 92`.
 
 ### Index files
 `VecDB(database_file_path=...)` looks for the index in the folder
 `<database_file_path>.index/` next to the database file. If the folder already holds an
 index, nothing is built. Otherwise `_build_index` builds it: about 81 minutes
-and 2.6 GB of RAM for the 20M database (6.9 GB counting the cached database file). Our prebuilt index (33 files, about 1.9 GB, of which 1.28 GB is
+and 2.6 GB of RAM for the 20M database (6.9 GB counting the cached database file). Our prebuilt index (20 files, about 1.9 GB, of which 1.28 GB is
 the int8 copy of the database) is in this repository through Git LFS, as `OpenSubtitles_en_20M_emb_64.dat.index/`.
 
 Install [Git LFS](https://git-lfs.com) and run `git lfs install` before cloning. If you have
@@ -89,9 +90,8 @@ Put `OpenSubtitles_en_20M_emb_64.dat` in the root of the repository. If the data
 somewhere else or has another name, copy the index folder next to it as
 `<database file name>.index/`, or pass the folder as `index_file_path`.
 
-An index built by an earlier version (whole 16-byte codes in `list_codes` with float32
-`centres`, or codes split into `list_codes_0`, `_1`, `_2`) can be converted without rebuilding
-the lists and codes:
+An index built by the previous version (whole 16-byte codes in `list_codes`, float32
+`centres`) can be converted without rebuilding the lists and codes:
 ```bash
 uv run python tools/upgrade_index.py --db OpenSubtitles_en_20M_emb_64.dat --remove-old
 ```
@@ -107,7 +107,7 @@ uv run python src/vec_db.py
 # exact top-10 for a query set (once per set)
 uv run python tools/make_data.py --set 1234 --queries test_1234_500_emb_64.dat
 # recall, cost per query, time and memory for each knob value
-uv run python tools/evaluate.py --db OpenSubtitles_en_20M_emb_64.dat --qset 1234 --knobs 14,20,24,30,42,58,84
+uv run python tools/evaluate.py --db OpenSubtitles_en_20M_emb_64.dat --qset 1234 --knobs 16,20,26,32,44,62,92
 ```
 `tools/build_profile.py` rebuilds the index and prints the time and peak memory of each build step (Linux).
 
