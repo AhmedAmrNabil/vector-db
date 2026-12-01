@@ -28,11 +28,11 @@ STEPS = {
                 "centre_norm_bytes", "centre_norm_scale", "centre_norms", "centres_int8",
                 "centres_int8_scale") + CENTRE_CODE_FILES,
     "scanning": ("list_codebook",) + LIST_CODE_FILES,
-    "rerank": ("list_ids", "rows_int8", "rows_int8_scale", "__db__"),
+    "rerank": ("list_ids", "rows_int8", "rows_int8_scale", "row_neighbours", "__db__"),
     "list offsets": ("list_offsets",),
 }
 # every byte read from these files is also compared
-NOT_COMPARED = ("branch_offsets", "list_offsets", "list_ids")
+NOT_COMPARED = ("branch_offsets", "list_offsets", "list_ids", "row_neighbours")
 
 
 def score(points):

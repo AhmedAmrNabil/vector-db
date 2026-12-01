@@ -1,6 +1,6 @@
 # Vector DB: Two-level Spilled IVF-PQ16
 
-This repository contains the dataset generation pipeline and our vector index for the Advanced Database Systems project: a two-level spilled IVF index with 16-byte PQ codes read in stages and an int8 re-rank, in [`src/vec_db.py`](src/vec_db.py).
+This repository contains the dataset generation pipeline and our vector index for the Advanced Database Systems project: a two-level spilled IVF index with 16-byte PQ codes read in stages, an int8 re-rank and a final expansion through each row's stored neighbours, in [`src/vec_db.py`](src/vec_db.py).
 
 ---
 
@@ -73,14 +73,16 @@ the steps of a query, the index files and the bytes counted for each comparison.
   (plain distances, not squared). Larger values open more lists: higher recall, higher cost.
   The knob also sets the number of branches searched (`3 * eps_pct`), and from 75 on every
   scanned entry gets the first 8 bytes of its code instead of 4.
-- Our 7 knob values: `16, 20, 26, 32, 44, 62, 92`.
+- Our 7 knob values: `10, 14, 20, 28, 40, 56, 76`.
 
 ### Index files
 `VecDB(database_file_path=...)` looks for the index in the folder
 `<database_file_path>.index/` next to the database file. If the folder already holds an
 index, nothing is built. Otherwise `_build_index` builds it: about 81 minutes
-and 2.6 GB of RAM for the 20M database (6.9 GB counting the cached database file). Our prebuilt index (20 files, about 1.9 GB, of which 1.28 GB is
-the int8 copy of the database) is in this repository through Git LFS, as `OpenSubtitles_en_20M_emb_64.dat.index/`.
+and 2.6 GB of RAM for the lists and codes of the 20M database (6.9 GB counting the cached
+database file), then about 15 minutes and 14 GB (counting the cached database file) for the
+stored neighbours, measured on Linux. Our prebuilt index (21 files, about 4.4 GB, of which 1.28 GB is
+the int8 copy of the database and 2.56 GB the 32 stored neighbours of every row) is in this repository through Git LFS, as `OpenSubtitles_en_20M_emb_64.dat.index/`.
 
 Install [Git LFS](https://git-lfs.com) and run `git lfs install` before cloning. If you have
 already cloned without it, run `git lfs pull`, otherwise the index files are only small text
@@ -107,7 +109,7 @@ uv run python src/vec_db.py
 # exact top-10 for a query set (once per set)
 uv run python tools/make_data.py --set 1234 --queries test_1234_500_emb_64.dat
 # recall, cost per query, time and memory for each knob value
-uv run python tools/evaluate.py --db OpenSubtitles_en_20M_emb_64.dat --qset 1234 --knobs 16,20,26,32,44,62,92
+uv run python tools/evaluate.py --db OpenSubtitles_en_20M_emb_64.dat --qset 1234 --knobs 10,14,20,28,40,56,76
 ```
 `tools/build_profile.py` rebuilds the index and prints the time and peak memory of each build step (Linux).
 

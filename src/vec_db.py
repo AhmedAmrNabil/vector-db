@@ -12,6 +12,8 @@ A query (eps_pct is the knob):
      From knob 75 on, every entry gets the first 8 bytes.
   5. score the best R = max(300, 0.3%) rows on the int8 copy of the database
   6. re-rank the best max(40, 20%) of those exactly from the database file
+  7. read the stored neighbours of the top_k rows found, score the ones not seen yet on the int8
+     copy, and re-rank exactly the ones that could still enter the top_k
 
 A code is 16 bytes and byte j holds sub-vectors 2j and 2j + 1, so its first bytes describe the
 first dimensions. Each stage of a code lives in its own file, so a stage reads only the bytes of
@@ -38,16 +40,18 @@ Index files in <database_file_path>.index/, raw binary:
     list_codebook       float32 (32, 16, 2)
     rows_int8           uint8   (N, 64)     round((x - lo) / step), the whole database
     rows_int8_scale     float32 (2, 64)     lo, step
+    row_neighbours      int32   (N, 32)     the 32 most similar rows among the rows of the lists a
+                                            row is stored in, nearest first, -1 if fewer
 
 Bytes per comparison (every byte of these files that a query reads is also compared):
     top center          64 + 4 (norm), plus 512 once per query for lo and step
     center code         8 + 1 (norm), plus 8 for the refined centers, plus 8 once for lo and step
     re-checked center   64 + 4 (norm), plus 512 once per query for lo and step
     list entry code     4, plus 4 and 8 for the entries that reach the later stages
-    int8 row            64, plus 512 once per query for lo and step
+    int8 row            64, plus 512 once per query for lo and step (also for expanded rows)
     re-ranked row       256
     lookup table        4096, two per query
-Offsets and row ids are read but never compared.
+Offsets, row ids and neighbour ids are read but never compared.
 """
 
 import math
@@ -107,6 +111,10 @@ RERANK_FRAC = 0.003
 # rows re-ranked in float32: max(EXACT_MIN, EXACT_FRAC * R)
 EXACT_MIN = 40
 EXACT_FRAC = 0.2
+# neighbour expansion: rows stored per row, and how far below the k-th best exact score an int8
+# score may be and still get an exact re-rank (largest int8 error seen on true answers: 0.0053)
+NEIGHBOURS = 32
+EXPAND_INT8_MARGIN = 0.006
 CODES_PER_READ = 65_536            # codes read at a time
 ROWS_PER_PASS = 2_000_000          # database rows quantized at a time
 
@@ -320,6 +328,39 @@ def _write_rows_int8(out_dir, db):
     scale.tofile(os.path.join(out_dir, "rows_int8_scale"))
 
 
+def _write_neighbours(out_dir, db, list_offsets, entry_ids):
+    """row_neighbours: for every row, the NEIGHBOURS most similar other rows among the rows of the
+    lists it is stored in, nearest first. Answers sit in crowds, so the rows a search finds point
+    to the true answers it missed. Exact float32 similarity inside each list, merged over the
+    lists of a spilled row. Rows are indexed by id, so the order of the lists does not matter."""
+    n = len(db)
+    best_ids = np.full((n, NEIGHBOURS), -1, np.int32)
+    best_sim = np.full((n, NEIGHBOURS), -np.inf, np.float32)
+    for c in range(len(list_offsets) - 1):
+        rows = np.unique(entry_ids[list_offsets[c]:list_offsets[c + 1]]).astype(np.int64)
+        if len(rows) < 2:
+            continue
+        x = np.asarray(db[rows], dtype=np.float32)
+        sim = x @ x.T
+        np.fill_diagonal(sim, -np.inf)
+        k = min(NEIGHBOURS, len(rows) - 1)
+        top = np.argpartition(-sim, k - 1, axis=1)[:, :k]
+        ids = np.concatenate([best_ids[rows], rows[top].astype(np.int32)], axis=1)
+        sims = np.concatenate([best_sim[rows], np.take_along_axis(sim, top, axis=1)], axis=1)
+        # a row stored in two lists can meet the same neighbour twice, keep it once
+        order = np.argsort(ids, axis=1, kind="stable")
+        ids, sims = np.take_along_axis(ids, order, axis=1), np.take_along_axis(sims, order, axis=1)
+        again = np.zeros(ids.shape, bool)
+        again[:, 1:] = ids[:, 1:] == ids[:, :-1]
+        sims[again | (ids < 0)] = -np.inf
+        keep = np.argpartition(-sims, NEIGHBOURS - 1, axis=1)[:, :NEIGHBOURS]
+        best_ids[rows] = np.take_along_axis(ids, keep, axis=1)
+        best_sim[rows] = np.take_along_axis(sims, keep, axis=1)
+    best_ids[~np.isfinite(best_sim)] = -1
+    order = np.argsort(-best_sim, axis=1, kind="stable")
+    np.take_along_axis(best_ids, order, axis=1).tofile(os.path.join(out_dir, "row_neighbours"))
+
+
 def _write_index(out_dir, centres, centre_cb, centre_codes, list_offsets, list_cb, list_codes, entry_ids):
     """Writes all files except rows_int8, with centers and lists reordered by branch."""
     k = len(centres)
@@ -435,6 +476,7 @@ class VecDB:
 
         # 5. int8 copy of the database, top level and the other files
         _write_rows_int8(self.index_path, db)
+        _write_neighbours(self.index_path, db, list_offsets, entry_ids)
         _write_index(self.index_path, centres, centre_cb, centre_codes,
                      list_offsets, list_cb, list_codes, entry_ids)
 
@@ -628,20 +670,44 @@ class VecDB:
         _, first_copy = np.unique(ids, return_index=True)
         cand = ids[np.sort(first_copy)]
         # the int8 copy decides which rows are worth a float32 read
+        scale8 = None
+
+        def int8_scores(rows):
+            nonlocal scale8
+            if scale8 is None:
+                scale8 = self._read(ctr, self._file("rows_int8_scale"), np.float32, DIMENSION).astype(np.float64)
+                ctr.dist_bytes += 2 * ROW_BYTES
+            rows8 = self._read(ctr, self._file("rows_int8"), np.uint8, DIMENSION, rows)
+            ctr.dist_bytes += len(rows) * DIMENSION
+            return rows8.astype(np.float64) @ (q * scale8[1]) + q @ scale8[0]
+
+        def exact_scores(rows):
+            vectors = self._read(ctr, self.db_path, np.float32, DIMENSION, rows)
+            ctr.dist_bytes += len(rows) * ROW_BYTES
+            return vectors.astype(np.float64) @ q
+
         n_exact = exact_count(len(cand))
         if len(cand) > n_exact:
-            lo, step = self._read(ctr, self._file("rows_int8_scale"), np.float32,
-                                  DIMENSION).astype(np.float64)
-            rows8 = self._read(ctr, self._file("rows_int8"), np.uint8, DIMENSION, cand)
-            ctr.dist_bytes += 2 * ROW_BYTES + len(cand) * DIMENSION
-            approx = rows8.astype(np.float64) @ (q * step) + q @ lo
+            approx = int8_scores(cand)
             cand = cand[np.argpartition(-approx, n_exact - 1)[:n_exact]]
 
         # 6. exact re-rank. Rows have norm 1, so dot = cosine. Lower id wins ties.
-        vectors = self._read(ctr, self.db_path, np.float32, DIMENSION, cand)
-        scores = vectors.astype(np.float64) @ q
-        ctr.dist_bytes += len(cand) * ROW_BYTES
-        best = np.lexsort((cand, -scores))[:top_k]
+        scores = exact_scores(cand)
+        order = np.lexsort((cand, -scores))
+
+        # 7. neighbour expansion from the rows we would return. Only a new row whose int8 score is
+        # within the int8 error of the current k-th best can still enter the top_k.
+        seeds = cand[order[:top_k]]
+        nbrs = self._read(ctr, self._file("row_neighbours"), np.int32, NEIGHBOURS, seeds).ravel()
+        new = np.setdiff1d(nbrs[nbrs >= 0].astype(np.int64), cand)
+        if len(new):
+            kth = scores[order[min(top_k, len(order)) - 1]]
+            new = new[int8_scores(new) >= kth - EXPAND_INT8_MARGIN]
+            if len(new):
+                cand = np.concatenate([cand, new])
+                scores = np.concatenate([scores, exact_scores(new)])
+                order = np.lexsort((cand, -scores))
+        best = order[:top_k]
         return [int(i) for i in cand[best]], int(ctr.bytes_read), int(ctr.dist_bytes)
 
     def retrieve(self, queries: Annotated[np.ndarray, (int, DIMENSION)],
@@ -709,7 +775,7 @@ if __name__ == "__main__":
     ids = np.arange(len(demo_rows))
     truth = [list(np.lexsort((ids, -S[:, i]))[:10]) for i in range(len(Q))]
 
-    for knob in (16, 20, 26, 32, 44, 62, 92):
+    for knob in (10, 14, 20, 28, 40, 56, 76):
         t0 = time.time()
         res, b, d = db.retrieve(Q, knob, 10)
         print(f"knob={knob:<4d} recall={recall_at_k(res, truth):.3f}  bytes_read={b:,}  "
