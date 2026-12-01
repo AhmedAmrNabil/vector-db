@@ -8,12 +8,13 @@ A query (eps_pct is the knob):
   3. re-check the best centers on their int8 copy and open every list whose center is at most
      0.003 * eps_pct farther than the nearest one (plain distances, not squared)
   4. score every entry of those lists with the first 4 bytes of its PQ code, the best
-     max(W, 40%) with the next 4 bytes, and the best W = max(R, 5000, 10%) with the last 8.
+     max(W, 40%) with the next 4 bytes, and the best W = max(R, 2500, 10%) with the last 8.
      From knob 75 on, every entry gets the first 8 bytes.
   5. score the best R = max(300, 0.3%) rows on the int8 copy of the database
   6. re-rank the best max(40, 20%) of those exactly from the database file
   7. read the stored neighbours of the top_k rows found, score the ones not seen yet on the int8
-     copy, and re-rank exactly the ones that could still enter the top_k
+     copy, and re-rank exactly the ones that could still enter the top_k. Repeat from the top_k
+     rows not expanded yet, until there are none
 
 A code is 16 bytes and byte j holds sub-vectors 2j and 2j + 1, so its first bytes describe the
 first dimensions. Each stage of a code lives in its own file, so a stage reads only the bytes of
@@ -103,7 +104,7 @@ LIST_STAGE_SHARE = (1.0, 0.4)
 # recall ceiling, where more lists cannot win back true answers that a 4-byte score dropped.
 FULL_FIRST_STAGE_KNOB = 75
 # W = max(R, REFINE_MIN, REFINE_FRAC * n), the entries scored with the whole code
-REFINE_MIN = 5000
+REFINE_MIN = 2500
 REFINE_FRAC = 0.1
 # rows scored on the int8 copy: R = max(RERANK_MIN, RERANK_FRAC * n)
 RERANK_MIN = 300
@@ -115,6 +116,7 @@ EXACT_FRAC = 0.2
 # score may be and still get an exact re-rank (largest int8 error seen on true answers: 0.0053)
 NEIGHBOURS = 32
 EXPAND_INT8_MARGIN = 0.006
+EXPAND_ROUNDS_MAX = 10             # a safety cap, the loop stops when no top_k row is left to expand
 CODES_PER_READ = 65_536            # codes read at a time
 ROWS_PER_PASS = 2_000_000          # database rows quantized at a time
 
@@ -696,11 +698,20 @@ class VecDB:
         order = np.lexsort((cand, -scores))
 
         # 7. neighbour expansion from the rows we would return. Only a new row whose int8 score is
-        # within the int8 error of the current k-th best can still enter the top_k.
-        seeds = cand[order[:top_k]]
-        nbrs = self._read(ctr, self._file("row_neighbours"), np.int32, NEIGHBOURS, seeds).ravel()
-        new = np.setdiff1d(nbrs[nbrs >= 0].astype(np.int64), cand)
-        if len(new):
+        # within the int8 error of the current k-th best can still enter the top_k. A row that
+        # enters the top_k is expanded in the next round, so a crowd is followed until it is covered.
+        expanded = set()
+        seen = set(cand.tolist())
+        for _ in range(EXPAND_ROUNDS_MAX):
+            seeds = np.array([r for r in cand[order[:top_k]].tolist() if r not in expanded], np.int64)
+            if len(seeds) == 0:
+                break
+            expanded.update(seeds.tolist())
+            nbrs = self._read(ctr, self._file("row_neighbours"), np.int32, NEIGHBOURS, seeds).ravel()
+            new = np.array(sorted(set(nbrs[nbrs >= 0].tolist()) - seen), np.int64)
+            if len(new) == 0:
+                break
+            seen.update(new.tolist())
             kth = scores[order[min(top_k, len(order)) - 1]]
             new = new[int8_scores(new) >= kth - EXPAND_INT8_MARGIN]
             if len(new):
@@ -775,7 +786,7 @@ if __name__ == "__main__":
     ids = np.arange(len(demo_rows))
     truth = [list(np.lexsort((ids, -S[:, i]))[:10]) for i in range(len(Q))]
 
-    for knob in (10, 14, 20, 28, 40, 56, 76):
+    for knob in (6, 12, 18, 26, 42, 56, 76):
         t0 = time.time()
         res, b, d = db.retrieve(Q, knob, 10)
         print(f"knob={knob:<4d} recall={recall_at_k(res, truth):.3f}  bytes_read={b:,}  "
