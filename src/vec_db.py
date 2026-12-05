@@ -1,12 +1,12 @@
 """Two-level Spilled IVF-PQ16, with codes read in stages and an int8 re-rank.
 
-A query (eps_pct is the knob):
-  1. score the T = 256 top centers, keep the max(16, 3 * eps_pct) closest branches
+A query (search_width is the knob):
+  1. score the T = 256 top centers, keep the max(16, 3 * search_width) closest branches
      (a branch is the centers under one top center)
   2. score the centers of those branches with the first 8 bytes of their PQ codes, and the best
      max(512, half) of them again with the last 8 bytes
   3. re-check the best centers on their int8 copy and open every list whose center is at most
-     0.003 * eps_pct farther than the nearest one (plain distances, not squared)
+     0.003 * search_width farther than the nearest one (plain distances, not squared)
   4. score every entry of those lists with the first 4 bytes of its PQ code, the best
      max(W, 40%) with the next 4 bytes, and the best W = max(R, 2500, 10%) with the last 8.
      From knob 75 on, every entry gets the first 8 bytes.
@@ -86,7 +86,7 @@ TOP_T = 256
 TOP_ITERS = 50
 
 # Retrieval settings
-# branches searched = max(BRANCH_MIN, BRANCH_PER_KNOB * eps_pct)
+# branches searched = max(BRANCH_MIN, BRANCH_PER_KNOB * search_width)
 BRANCH_MIN = 16
 BRANCH_PER_KNOB = 3
 RECHECK_PER_LIST = 8
@@ -95,7 +95,7 @@ P_MAX = 320                   # most lists one query opens
 CENTRE_SPLITS = (8, 16)       # end byte of each stage of a center code
 CENTRE_REFINE_MIN = 512
 CENTRE_REFINE_SHARE = 0.5
-# lists open while sqrt(d) <= sqrt(d1) + OPEN_GAP_PER_KNOB * eps_pct
+# lists open while sqrt(d) <= sqrt(d1) + OPEN_GAP_PER_KNOB * search_width
 OPEN_GAP_PER_KNOB = 0.003
 # entries that reach stage s of their code: max(W, LIST_STAGE_SHARE[s] * n), and W for the last
 LIST_SPLITS = (4, 8, 16)      # end byte of each stage of a list code
@@ -133,19 +133,19 @@ def num_lists(n_rows: int) -> int:
     return int(max(1, min(MAX_LISTS, k, n_rows)))
 
 
-def branch_count(eps_pct: int) -> int:
+def branch_count(search_width: int) -> int:
     """Grows with the knob, a fixed count caps recall."""
-    return int(max(BRANCH_MIN, math.ceil(eps_pct * BRANCH_PER_KNOB)))
+    return int(max(BRANCH_MIN, math.ceil(search_width * BRANCH_PER_KNOB)))
 
 
 def rerank_count(n_entries: int) -> int:
     return int(max(RERANK_MIN, math.ceil(RERANK_FRAC * n_entries)))
 
 
-def stage_counts(n_entries: int, eps_pct: int) -> List[int]:
+def stage_counts(n_entries: int, search_width: int) -> List[int]:
     """Entries scored by each stage of a list code, never more than the stage before."""
     w = min(n_entries, max(rerank_count(n_entries), REFINE_MIN, math.ceil(REFINE_FRAC * n_entries)))
-    shares = LIST_STAGE_SHARE if eps_pct < FULL_FIRST_STAGE_KNOB else (1.0,) * len(LIST_STAGE_SHARE)
+    shares = LIST_STAGE_SHARE if search_width < FULL_FIRST_STAGE_KNOB else (1.0,) * len(LIST_STAGE_SHARE)
     counts = [min(n_entries, max(w, math.ceil(share * n_entries))) for share in shares]
     return counts + [w]
 
@@ -359,8 +359,11 @@ def _write_neighbours(out_dir, db, list_offsets, entry_ids):
         best_ids[rows] = np.take_along_axis(ids, keep, axis=1)
         best_sim[rows] = np.take_along_axis(sims, keep, axis=1)
     best_ids[~np.isfinite(best_sim)] = -1
-    order = np.argsort(-best_sim, axis=1, kind="stable")
-    np.take_along_axis(best_ids, order, axis=1).tofile(os.path.join(out_dir, "row_neighbours"))
+    # nearest first, a block of rows at a time so the sort needs little memory
+    with open(os.path.join(out_dir, "row_neighbours"), "wb") as f:
+        for a in range(0, n, ROWS_PER_PASS):
+            order = np.argsort(-best_sim[a:a + ROWS_PER_PASS], axis=1, kind="stable")
+            np.take_along_axis(best_ids[a:a + ROWS_PER_PASS], order, axis=1).tofile(f)
 
 
 def _write_index(out_dir, centres, centre_cb, centre_codes, list_offsets, list_cb, list_codes, entry_ids):
@@ -528,7 +531,7 @@ class VecDB:
         ctr.dist_bytes += PQ_M * PQ_KSUB * PQ_DS * FLOAT32_ELEMENT_SIZE
         return _byte_table(np.einsum("mkd,md->mk", codebook.astype(np.float64), q.reshape(PQ_M, PQ_DS)))
 
-    def _candidate_centres(self, ctr, q, eps_pct):
+    def _candidate_centres(self, ctr, q, search_width):
         """Steps 1-2: centers of the closest branches, best first by their PQ distance."""
         # 1. ||q - t||^2 with ||q|| = 1 and t rounded to lo + u * step
         top = self._read(ctr, self._file("top_centres"), np.uint8, DIMENSION)
@@ -537,7 +540,7 @@ class VecDB:
         top_norms = self._read(ctr, self._file("top_norms"), np.float32).ravel()
         top_dist = 1.0 + top_norms - 2.0 * (top.astype(np.float64) @ (q * step) + q @ lo)
         ctr.dist_bytes += n_top * (DIMENSION + NORM_BYTES) + 2 * ROW_BYTES    # + lo and step
-        branches = np.argsort(top_dist, kind="stable")[:min(n_top, branch_count(eps_pct))]
+        branches = np.argsort(top_dist, kind="stable")[:min(n_top, branch_count(search_width))]
 
         # 2. the first stage of every center code, with a 1-byte norm
         bounds = self._read(ctr, self._file("branch_offsets"), np.int64, 1,
@@ -570,15 +573,15 @@ class VecDB:
         head = head[np.argsort(dist[head], kind="stable")]
         return rows[np.concatenate([head, order[n_refined:]])]
 
-    def _open_lists(self, ctr, q, rows, eps_pct):
+    def _open_lists(self, ctr, q, rows, search_width):
         """Step 3. Re-checks 8 more centers before each list and stops at the first center more than
-        gap = OPEN_GAP_PER_KNOB * eps_pct farther from the query than the first list opened (plain
+        gap = OPEN_GAP_PER_KNOB * search_width farther from the query than the first list opened (plain
         distances, the first list is the closest re-checked center, not always the true nearest).
         A true answer at distance a from the query, stored at distance r from its center, has its
         center within a + r of the query, so the room needed beyond the nearest center depends on
         the list sizes and not on how close the query happens to be to a center. A re-check uses
         the int8 copy of the center and its exact norm."""
-        gap = OPEN_GAP_PER_KNOB * eps_pct
+        gap = OPEN_GAP_PER_KNOB * search_width
         max_lists = min(P_MAX, len(rows))
         n_checkable = min(len(rows), RECHECK_PER_LIST * max_lists)
         exact = np.empty(n_checkable, np.float64)
@@ -610,7 +613,7 @@ class VecDB:
         opened = np.array(opened, np.int64)
         return rows[opened], q_dot_c[opened]
 
-    def _scan(self, ctr, q, lists, q_dot_c, eps_pct):
+    def _scan(self, ctr, q, lists, q_dot_c, search_width):
         """Step 4: positions of the R best entries by q.c + q.residual, best first.
         Every entry gets the first stage of its code, and each later stage goes only to the best
         entries by the score so far (stage_counts)."""
@@ -620,7 +623,7 @@ class VecDB:
         if n == 0:
             return np.empty(0, np.int64)
         table = self._query_table(ctr, "list_codebook", q)
-        counts = stage_counts(n, eps_pct)
+        counts = stage_counts(n, search_width)
 
         first = LIST_SPLITS[0]
         score = np.empty(n, np.float32)
@@ -651,8 +654,9 @@ class VecDB:
         return pos[keep]
 
     def retrieve_one(self, query: Annotated[np.ndarray, (DIMENSION,)],
-                     eps_pct: int, top_k: int = 10) -> Tuple[List[int], int, int]:
-        """eps_pct is the knob, returns (ids, bytes_read, dist_bytes)."""
+                     search_width: int, top_k: int = 10) -> Tuple[List[int], int, int]:
+        """search_width is the knob: the distance gap for opening lists is 0.003 * search_width,
+        and it also sets how many groups are searched. Returns (ids, bytes_read, dist_bytes)."""
         query = np.asarray(query, dtype=np.float32)
         if query.size != DIMENSION:
             raise ValueError(f"retrieve_one takes ONE query of {DIMENSION} values, "
@@ -661,9 +665,9 @@ class VecDB:
         q /= np.linalg.norm(q)
         ctr = _Counters()
 
-        rows = self._candidate_centres(ctr, q, eps_pct)
-        lists, q_dot_c = self._open_lists(ctr, q, rows, eps_pct)
-        pos = self._scan(ctr, q, lists, q_dot_c, eps_pct)
+        rows = self._candidate_centres(ctr, q, search_width)
+        lists, q_dot_c = self._open_lists(ctr, q, rows, search_width)
+        pos = self._scan(ctr, q, lists, q_dot_c, search_width)
         if len(pos) == 0:
             return [], int(ctr.bytes_read), int(ctr.dist_bytes)
 

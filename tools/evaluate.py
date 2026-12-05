@@ -15,7 +15,8 @@ import tracemalloc
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from vec_db import CENTRE_SPLITS, DIMENSION, LIST_SPLITS, ROW_BYTES, VecDB, recall_at_k, total_cost  # noqa: E402
+from vec_db import (CENTRE_SPLITS, DIMENSION, LIST_SPLITS, NEIGHBOURS, ROW_BYTES, VecDB,  # noqa: E402
+                    recall_at_k, total_cost)
 
 TARGETS = [0.75, 0.80, 0.85, 0.90, 0.95, 0.98, 0.99]
 PENALTY = 7.12e9
@@ -70,6 +71,7 @@ def query_stats(files):
     stats["ids_read"] = nbytes("list_ids") / 4
     stats["int8_rows"] = nbytes("rows_int8") / DIMENSION
     stats["reranked"] = nbytes("__db__") / ROW_BYTES
+    stats["expanded_rows"] = nbytes("row_neighbours") / (NEIGHBOURS * 4)
     return stats
 
 

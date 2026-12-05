@@ -68,10 +68,10 @@ uv run python src/adb_project_generate_dataset.py --generate-train --generate-te
 The index is in [`src/vec_db.py`](src/vec_db.py). The docstring at the top of the file lists
 the steps of a query, the index files and the bytes counted for each comparison.
 
-- The second parameter of `retrieve_one` / `retrieve` is `eps_pct`: a list is opened when
-  its center is at most `0.003 * eps_pct` farther from the query than the first opened list
+- The second parameter of `retrieve_one` / `retrieve` is `search_width`: a list is opened when
+  its center is at most `0.003 * search_width` farther from the query than the first opened list
   (plain distances, not squared). Larger values open more lists: higher recall, higher cost.
-  The knob also sets the number of branches searched (`3 * eps_pct`), and from 75 on every
+  The knob also sets the number of branches searched (`3 * search_width`), and from 75 on every
   scanned entry gets the first 8 bytes of its code instead of 4.
 - Our 7 knob values: `6, 12, 18, 26, 42, 56, 76`.
 
