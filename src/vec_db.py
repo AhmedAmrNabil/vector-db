@@ -41,8 +41,9 @@ Index files in <database_file_path>.index/, raw binary:
     list_codebook       float32 (32, 16, 2)
     rows_int8           uint8   (N, 64)     round((x - lo) / step), the whole database
     rows_int8_scale     float32 (2, 64)     lo, step
-    row_neighbours      int32   (N, 32)     the 32 most similar rows among the rows of the lists a
-                                            row is stored in, nearest first, -1 if fewer
+    row_neighbours_<p>  int32   (N, 32)     the 32 most similar rows among the rows of the lists a
+                                            row is stored in, nearest first, -1 if fewer. Split
+                                            into files of NEIGHBOUR_FILE_ROWS rows (p = row // that)
 
 Bytes per comparison (every byte of these files that a query reads is also compared):
     top center          64 + 4 (norm), plus 512 once per query for lo and step
@@ -117,6 +118,7 @@ EXACT_FRAC = 0.2
 NEIGHBOURS = 32
 EXPAND_INT8_MARGIN = 0.006
 EXPAND_ROUNDS_MAX = 10             # a safety cap, the loop stops when no top_k row is left to expand
+NEIGHBOUR_FILE_ROWS = 10_000_000   # rows per neighbour file, 1.28 GB, under Git LFS's 2 GB per file
 CODES_PER_READ = 65_536            # codes read at a time
 ROWS_PER_PASS = 2_000_000          # database rows quantized at a time
 
@@ -360,10 +362,13 @@ def _write_neighbours(out_dir, db, list_offsets, entry_ids):
         best_sim[rows] = np.take_along_axis(sims, keep, axis=1)
     best_ids[~np.isfinite(best_sim)] = -1
     # nearest first, a block of rows at a time so the sort needs little memory
-    with open(os.path.join(out_dir, "row_neighbours"), "wb") as f:
-        for a in range(0, n, ROWS_PER_PASS):
-            order = np.argsort(-best_sim[a:a + ROWS_PER_PASS], axis=1, kind="stable")
-            np.take_along_axis(best_ids[a:a + ROWS_PER_PASS], order, axis=1).tofile(f)
+    for p, start in enumerate(range(0, n, NEIGHBOUR_FILE_ROWS)):
+        stop = min(n, start + NEIGHBOUR_FILE_ROWS)
+        with open(os.path.join(out_dir, f"row_neighbours_{p}"), "wb") as f:
+            for a in range(start, stop, ROWS_PER_PASS):
+                b = min(stop, a + ROWS_PER_PASS)
+                order = np.argsort(-best_sim[a:b], axis=1, kind="stable")
+                np.take_along_axis(best_ids[a:b], order, axis=1).tofile(f)
 
 
 def _write_index(out_dir, centres, centre_cb, centre_codes, list_offsets, list_cb, list_codes, entry_ids):
@@ -524,6 +529,18 @@ class VecDB:
             unsorted[order] = out
             out = unsorted
         ctr.bytes_read += out.nbytes
+        return out
+
+    def _read_neighbours(self, ctr, rows):
+        """Stored neighbours of the given rows, from the file that holds each row. Reads the same
+        bytes as one file would, 128 per row."""
+        rows = np.asarray(rows, np.int64)
+        out = np.empty((len(rows), NEIGHBOURS), np.int32)
+        part = rows // NEIGHBOUR_FILE_ROWS
+        for p in np.unique(part).tolist():
+            sel = part == p
+            out[sel] = self._read(ctr, self._file(f"row_neighbours_{p}"), np.int32, NEIGHBOURS,
+                                  rows[sel] - p * NEIGHBOUR_FILE_ROWS)
         return out
 
     def _query_table(self, ctr, name, q):
@@ -711,7 +728,7 @@ class VecDB:
             if len(seeds) == 0:
                 break
             expanded.update(seeds.tolist())
-            nbrs = self._read(ctr, self._file("row_neighbours"), np.int32, NEIGHBOURS, seeds).ravel()
+            nbrs = self._read_neighbours(ctr, seeds).ravel()
             new = np.array(sorted(set(nbrs[nbrs >= 0].tolist()) - seen), np.int64)
             if len(new) == 0:
                 break

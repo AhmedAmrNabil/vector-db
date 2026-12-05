@@ -49,6 +49,13 @@ def score(points):
 
 def query_stats(files):
     """Counters and per-step costs, rebuilt from the bytes read per file in one query."""
+    merged = {}
+    for f, b in files.items():
+        # the neighbour files are one table split in parts
+        key = "row_neighbours" if f.startswith("row_neighbours_") else f
+        merged[key] = merged.get(key, 0) + b
+    files = merged
+
     def nbytes(name):
         return files.get(name, 0)
 
