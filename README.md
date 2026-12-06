@@ -73,7 +73,7 @@ the steps of a query, the index files and the bytes counted for each comparison.
   (plain distances, not squared). Larger values open more lists: higher recall, higher cost.
   The knob also sets the number of branches searched (`3 * search_width`), and from 75 on every
   scanned entry gets the first 8 bytes of its code instead of 4.
-- Our 7 knob values: `6, 12, 18, 26, 42, 56, 76`.
+- Our 7 knob values: `7, 13, 19, 28, 40, 56, 76`.
 
 ### Index files
 `VecDB(database_file_path=...)` looks for the index in the folder
@@ -109,7 +109,7 @@ uv run python src/vec_db.py
 # exact top-10 for a query set (once per set)
 uv run python tools/make_data.py --set 1234 --queries test_1234_500_emb_64.dat
 # recall, cost per query, time and memory for each knob value
-uv run python tools/evaluate.py --db OpenSubtitles_en_20M_emb_64.dat --qset 1234 --knobs 6,12,18,26,42,56,76
+uv run python tools/evaluate.py --db OpenSubtitles_en_20M_emb_64.dat --qset 1234 --knobs 7,13,19,28,40,56,76
 ```
 `tools/build_profile.py` rebuilds the index and prints the time and peak memory of each build step (Linux).
 

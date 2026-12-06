@@ -807,7 +807,7 @@ if __name__ == "__main__":
     ids = np.arange(len(demo_rows))
     truth = [list(np.lexsort((ids, -S[:, i]))[:10]) for i in range(len(Q))]
 
-    for knob in (6, 12, 18, 26, 42, 56, 76):
+    for knob in (7, 13, 19, 28, 40, 56, 76):
         t0 = time.time()
         res, b, d = db.retrieve(Q, knob, 10)
         print(f"knob={knob:<4d} recall={recall_at_k(res, truth):.3f}  bytes_read={b:,}  "
