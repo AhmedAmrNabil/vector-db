@@ -15,25 +15,20 @@ import tracemalloc
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from vec_db import (CENTRE_SPLITS, DIMENSION, LIST_SPLITS, NEIGHBOURS, ROW_BYTES, VecDB,  # noqa: E402
-                    recall_at_k, total_cost)
+from vec_db import DIMENSION, NEIGHBOURS, ROW_BYTES, SQ4_BYTES, VecDB, recall_at_k, total_cost  # noqa: E402
 
 TARGETS = [0.75, 0.80, 0.85, 0.90, 0.95, 0.98, 0.99]
 PENALTY = 7.12e9
 
-CENTRE_CODE_FILES = tuple(f"centre_codes_{s}" for s in range(len(CENTRE_SPLITS)))
-LIST_CODE_FILES = tuple(f"list_codes_{s}" for s in range(len(LIST_SPLITS)))
 # files read by each step
 STEPS = {
-    "routing": ("top_centres", "top_scale", "top_norms", "branch_offsets", "centre_codebook",
-                "centre_norm_bytes", "centre_norm_scale", "centre_norms", "centres_int8",
-                "centres_int8_scale") + CENTRE_CODE_FILES,
-    "scanning": ("list_codebook",) + LIST_CODE_FILES,
-    "rerank": ("list_ids", "rows_int8", "rows_int8_scale", "row_neighbours", "__db__"),
-    "list offsets": ("list_offsets",),
+    "routing": ("graph_meta", "upper_pos", "upper_offsets", "upper_nbrs"),
+    "scanning": ("graph_offsets", "graph_nbrs", "rows_sq4", "rows_sq4_scale"),
+    "rerank": ("rows_int8", "rows_int8_scale", "row_neighbours", "__db__"),
 }
-# every byte read from these files is also compared
-NOT_COMPARED = ("branch_offsets", "list_offsets", "list_ids", "row_neighbours")
+# files read without distance comparisons
+NOT_COMPARED = ("graph_meta", "upper_pos", "upper_offsets", "upper_nbrs",
+                "graph_offsets", "graph_nbrs", "row_neighbours")
 
 
 def score(points):
@@ -68,14 +63,9 @@ def query_stats(files):
         read = sum(nbytes(f) for f in names)
         compared = sum(nbytes(f) for f in names if f not in NOT_COMPARED)
         stats["cost_" + step] = read + 100 * compared / 256
-    stats["lists"] = nbytes("list_offsets") / 16           # two int64 offsets per list
-    stats["branches"] = nbytes("branch_offsets") / 16
-    stats["centres_scored"] = nbytes(CENTRE_CODE_FILES[0]) / CENTRE_SPLITS[0]
-    stats["rechecked"] = nbytes("centres_int8") / DIMENSION
-    stats["scanned"] = nbytes(LIST_CODE_FILES[0]) / LIST_SPLITS[0]
-    for s in range(1, len(LIST_SPLITS)):
-        stats[f"stage{s}_entries"] = nbytes(LIST_CODE_FILES[s]) / (LIST_SPLITS[s] - LIST_SPLITS[s - 1])
-    stats["ids_read"] = nbytes("list_ids") / 4
+    stats["l0_hops"] = nbytes("graph_offsets") / 16
+    stats["l0_edges"] = nbytes("graph_nbrs") / 4
+    stats["sq4_scored"] = nbytes("rows_sq4") / SQ4_BYTES
     stats["int8_rows"] = nbytes("rows_int8") / DIMENSION
     stats["reranked"] = nbytes("__db__") / ROW_BYTES
     stats["expanded_rows"] = nbytes("row_neighbours") / (NEIGHBOURS * 4)
