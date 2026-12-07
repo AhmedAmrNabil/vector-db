@@ -15,22 +15,25 @@ import tracemalloc
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from vec_db import CODE_BYTES, NORM_BYTES, ROW_BYTES, VecDB, recall_at_k, total_cost  # noqa: E402
+from vec_db import (CENTRE_SPLITS, DIMENSION, LIST_SPLITS, NEIGHBOURS, ROW_BYTES, VecDB,  # noqa: E402
+                    recall_at_k, total_cost)
 
 TARGETS = [0.75, 0.80, 0.85, 0.90, 0.95, 0.98, 0.99]
 PENALTY = 7.12e9
 
+CENTRE_CODE_FILES = tuple(f"centre_codes_{s}" for s in range(len(CENTRE_SPLITS)))
+LIST_CODE_FILES = tuple(f"list_codes_{s}" for s in range(len(LIST_SPLITS)))
 # files read by each step
 STEPS = {
-    "routing": ("top_centres", "top_scale", "top_norms", "branch_offsets", "centre_norms",
-                "centre_codebook", "centre_codes", "centres"),
-    "scanning": ("list_codebook", "list_codes"),
-    "rerank": ("list_ids", "__db__"),
+    "routing": ("top_centres", "top_scale", "top_norms", "branch_offsets", "centre_codebook",
+                "centre_norm_bytes", "centre_norm_scale", "centre_norms", "centres_int8",
+                "centres_int8_scale") + CENTRE_CODE_FILES,
+    "scanning": ("list_codebook",) + LIST_CODE_FILES,
+    "rerank": ("list_ids", "rows_int8", "rows_int8_scale", "row_neighbours", "__db__"),
     "list offsets": ("list_offsets",),
 }
-# files whose bytes are all compared, re-checks also reuse a 4-byte norm
-COMPARED = ("top_centres", "top_scale", "top_norms", "centre_codebook", "centre_codes", "centre_norms",
-            "centres", "list_codebook", "list_codes", "__db__")
+# every byte read from these files is also compared
+NOT_COMPARED = ("branch_offsets", "list_offsets", "list_ids", "row_neighbours")
 
 
 def score(points):
@@ -46,25 +49,36 @@ def score(points):
 
 def query_stats(files):
     """Counters and per-step costs, rebuilt from the bytes read per file in one query."""
+    merged = {}
+    for f, b in files.items():
+        # the neighbour files are one table split in parts
+        key = "row_neighbours" if f.startswith("row_neighbours_") else f
+        merged[key] = merged.get(key, 0) + b
+    files = merged
+
     def nbytes(name):
         return files.get(name, 0)
 
-    rechecked = nbytes("centres") / ROW_BYTES
+    unknown = set(files) - {f for names in STEPS.values() for f in names}
+    if unknown:
+        raise SystemExit(f"files missing from STEPS: {sorted(unknown)}")
     stats = {"bytes_read": sum(files.values()),
-             "dist_bytes": sum(nbytes(f) for f in COMPARED) + rechecked * NORM_BYTES}
+             "dist_bytes": sum(b for f, b in files.items() if f not in NOT_COMPARED)}
     for step, names in STEPS.items():
         read = sum(nbytes(f) for f in names)
-        compared = sum(nbytes(f) for f in names if f in COMPARED)
-        if step == "routing":
-            compared += rechecked * NORM_BYTES
+        compared = sum(nbytes(f) for f in names if f not in NOT_COMPARED)
         stats["cost_" + step] = read + 100 * compared / 256
     stats["lists"] = nbytes("list_offsets") / 16           # two int64 offsets per list
     stats["branches"] = nbytes("branch_offsets") / 16
-    stats["centres_scored"] = nbytes("centre_codes") / CODE_BYTES
-    stats["rechecked"] = rechecked
-    stats["scanned"] = nbytes("list_codes") / CODE_BYTES
+    stats["centres_scored"] = nbytes(CENTRE_CODE_FILES[0]) / CENTRE_SPLITS[0]
+    stats["rechecked"] = nbytes("centres_int8") / DIMENSION
+    stats["scanned"] = nbytes(LIST_CODE_FILES[0]) / LIST_SPLITS[0]
+    for s in range(1, len(LIST_SPLITS)):
+        stats[f"stage{s}_entries"] = nbytes(LIST_CODE_FILES[s]) / (LIST_SPLITS[s] - LIST_SPLITS[s - 1])
     stats["ids_read"] = nbytes("list_ids") / 4
+    stats["int8_rows"] = nbytes("rows_int8") / DIMENSION
     stats["reranked"] = nbytes("__db__") / ROW_BYTES
+    stats["expanded_rows"] = nbytes("row_neighbours") / (NEIGHBOURS * 4)
     return stats
 
 
