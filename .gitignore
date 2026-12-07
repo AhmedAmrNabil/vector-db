@@ -16,6 +16,7 @@ build/
 data/
 *.index/
 !/OpenSubtitles_en_20M_emb_64.dat.index/
+!/OpenSubtitles_en_20M_emb_64.dat.graph.index/
 benchmarks/cache/
 docs/
 benchmarks/figures/
